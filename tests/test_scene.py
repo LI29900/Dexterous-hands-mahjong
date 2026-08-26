@@ -19,6 +19,7 @@ def test_robot_and_environment_compile(scene) -> None:
     assert mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "fr3_link7") >= 0
     assert mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "sharpa/right_hand_C_MC") >= 0
     assert mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_CAMERA, "overhead_camera") >= 0
+    assert mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_CAMERA, "rack_camera") >= 0
 
 
 def test_tile_uses_configured_geometry_and_mass(scene) -> None:
@@ -41,3 +42,20 @@ def test_headless_simulation_remains_stable(scene) -> None:
     assert np.all(np.isfinite(data.qpos))
     assert np.all(np.isfinite(data.qvel))
     assert data.xpos[tile_body_id, 2] == pytest.approx(0.021, abs=0.002)
+
+
+def test_rack_center_slot_clears_tile_width(scene) -> None:
+    model = scene.model
+    lower_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "tile_rack_divider_1")
+    upper_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "tile_rack_divider_2")
+    tile_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "draw_tile_collision")
+    clear_width = (
+        model.geom_pos[upper_id, 1]
+        - model.geom_size[upper_id, 1]
+        - model.geom_pos[lower_id, 1]
+        - model.geom_size[lower_id, 1]
+    )
+    tile_width = 2 * model.geom_size[tile_id, 1]
+
+    assert clear_width == pytest.approx(0.036)
+    assert clear_width - tile_width >= 0.004

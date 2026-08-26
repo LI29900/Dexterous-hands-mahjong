@@ -11,6 +11,9 @@ from mahjong_sim.paths import FR3_MODEL_PATH, SHARPA_RIGHT_MODEL_PATH
 FR3_HOME_QPOS = np.array([0.0, -0.35, 0.0, -1.95, 0.0, 1.65, 0.785], dtype=float)
 TILE_INITIAL_POS = np.array([0.52, 0.0, 0.0215], dtype=float)
 TILE_INITIAL_QUAT = np.array([1.0, 0.0, 0.0, 0.0], dtype=float)
+RACK_SLOT_CENTER = np.array([0.42, -0.26], dtype=float)
+RACK_BASE_TOP = 0.018
+RACK_RAIL_TOP = 0.030
 
 
 @dataclass(frozen=True)
@@ -47,21 +50,22 @@ def _add_environment(spec: mujoco.MjSpec, config: SimulationConfig) -> None:
         conaffinity=1,
     )
 
-    # A shallow rack establishes repeatable slots without hiding contact behavior.
+    # A shallow rack establishes 36 mm clear slots for a 31 mm-wide tile. The
+    # low rails let the fingertips open above the rack before the tile drops in.
     world.add_geom(
         name="tile_rack_base",
         type=mujoco.mjtGeom.mjGEOM_BOX,
         pos=[0.42, -0.26, 0.009],
-        size=[0.18, 0.055, 0.009],
+        size=[0.18, 0.08, 0.009],
         rgba=[0.18, 0.18, 0.2, 1.0],
         friction=[0.8, 0.02, 0.002],
     )
-    for index, y_offset in enumerate((-0.045, -0.015, 0.015, 0.045)):
+    for index, y_offset in enumerate((-0.06, -0.02, 0.02, 0.06)):
         world.add_geom(
             name=f"tile_rack_divider_{index}",
             type=mujoco.mjtGeom.mjGEOM_BOX,
-            pos=[0.42, -0.26 + y_offset, 0.026],
-            size=[0.18, 0.002, 0.017],
+            pos=[0.42, -0.26 + y_offset, 0.024],
+            size=[0.18, 0.002, 0.006],
             rgba=[0.24, 0.24, 0.27, 1.0],
         )
 
@@ -101,6 +105,12 @@ def _add_environment(spec: mujoco.MjSpec, config: SimulationConfig) -> None:
         mode=mujoco.mjtCamLight.mjCAMLIGHT_TARGETBODY,
         targetbody="draw_tile",
         fovy=32.0,
+    )
+    world.add_camera(
+        name="rack_camera",
+        pos=[0.78, -0.68, 0.30],
+        xyaxes=[0.75, 0.66, 0.0, -0.30, 0.35, 0.89],
+        fovy=34.0,
     )
     world.add_light(
         name="key_light",

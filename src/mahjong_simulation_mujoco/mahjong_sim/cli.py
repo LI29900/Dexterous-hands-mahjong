@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image
 
 from mahjong_sim.grasp import SingleTileGrasp
+from mahjong_sim.place import PlaceResult, TileObservePlace
 from mahjong_sim.scene import Scene, build_scene
 
 
@@ -140,6 +141,69 @@ def launch_grasp_viewer() -> int:
     return 0 if result.success else 1
 
 
+def _print_place_result(result: PlaceResult) -> None:
+    print(f"place_success: {result.success}")
+    print(f"grasp_success: {result.grasp.success}")
+    print(f"observation_bilateral_contact: {result.observation_bilateral_contact}")
+    print(
+        "observation_tile_position_m: "
+        + " ".join(f"{value:.5f}" for value in result.observation_tile_position)
+    )
+    print(f"released_from_hand: {result.released_from_hand}")
+    print(
+        "final_tile_position_m: " + " ".join(f"{value:.5f}" for value in result.final_tile_position)
+    )
+    print(f"rack_xy_error_m: {result.rack_xy_error:.5f}")
+    print(f"rack_height_error_m: {result.rack_height_error:.5f}")
+    print(f"upright_score: {result.upright_score:.5f}")
+
+
+def run_place_demo(output: Path | None, camera: str, width: int, height: int) -> int:
+    """Execute grasp, observation, rack placement, and optional final rendering."""
+
+    scene = build_scene()
+    result = TileObservePlace(scene).run()
+    _print_place_result(result)
+    if output is not None:
+        save_snapshot(scene, output, camera, width, height)
+    return 0 if result.success else 1
+
+
+def launch_place_viewer() -> int:
+    """Play the complete grasp-to-rack cycle in a synchronized viewer."""
+
+    from mujoco import viewer
+
+    scene = build_scene()
+    with viewer.launch_passive(scene.model, scene.data) as window:
+        overview_id = mujoco.mj_name2id(scene.model, mujoco.mjtObj.mjOBJ_CAMERA, "overview_camera")
+        window.cam.type = mujoco.mjtCamera.mjCAMERA_FIXED
+        window.cam.fixedcamid = overview_id
+        previous_sync = time.monotonic()
+
+        def sync_realtime() -> None:
+            nonlocal previous_sync
+            if not window.is_running():
+                return
+            window.sync()
+            elapsed = time.monotonic() - previous_sync
+            remaining = scene.model.opt.timestep - elapsed
+            if remaining > 0:
+                time.sleep(remaining)
+            previous_sync = time.monotonic()
+
+        primitive = TileObservePlace(scene, after_step=sync_realtime)
+        result = primitive.run()
+        _print_place_result(result)
+        rack_camera_id = mujoco.mj_name2id(scene.model, mujoco.mjtObj.mjOBJ_CAMERA, "rack_camera")
+        window.cam.fixedcamid = rack_camera_id
+        print("Placement playback finished. Close the MuJoCo window to exit.")
+
+        while window.is_running():
+            primitive.controller.step()
+    return 0 if result.success else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="FR3 + Sharpa Wave mahjong simulation")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -161,6 +225,16 @@ def build_parser() -> argparse.ArgumentParser:
     grasp.add_argument("--width", type=int, default=1280)
     grasp.add_argument("--height", type=int, default=720)
     subparsers.add_parser("grasp-view", help="play the grasp in the interactive MuJoCo viewer")
+
+    place = subparsers.add_parser("place", help="run grasp, observation, and rack placement")
+    place.add_argument("--output", type=Path, default=Path("outputs/place.png"))
+    place.add_argument("--no-render", action="store_true")
+    place.add_argument("--camera", default="rack_camera")
+    place.add_argument("--width", type=int, default=1280)
+    place.add_argument("--height", type=int, default=720)
+    subparsers.add_parser(
+        "place-view", help="play grasp through rack placement in the interactive viewer"
+    )
     return parser
 
 
@@ -183,6 +257,13 @@ def main(argv: list[str] | None = None) -> int:
         return run_grasp_demo(output, args.camera, args.width, args.height)
     if args.command == "grasp-view":
         return launch_grasp_viewer()
+    if args.command == "place":
+        if args.width <= 0 or args.height <= 0:
+            raise SystemExit("--width and --height must be positive")
+        output = None if args.no_render else args.output
+        return run_place_demo(output, args.camera, args.width, args.height)
+    if args.command == "place-view":
+        return launch_place_viewer()
     raise AssertionError(f"Unhandled command: {args.command}")
 
 

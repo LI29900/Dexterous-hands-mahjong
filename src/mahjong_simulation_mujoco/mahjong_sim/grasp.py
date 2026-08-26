@@ -104,7 +104,7 @@ class GraspResult:
     grasp_ik_iterations: int
 
 
-def _set_named_actuators(
+def set_named_actuators(
     model: mujoco.MjModel,
     target: np.ndarray,
     names: tuple[str, ...],
@@ -183,7 +183,7 @@ class SingleTileGrasp:
         data = self.scene.data
         start = data.ctrl.copy()
         closed = start.copy()
-        _set_named_actuators(
+        set_named_actuators(
             model,
             closed,
             HAND_ACTUATOR_NAMES[:9],
@@ -206,7 +206,7 @@ class SingleTileGrasp:
         data = self.scene.data
         start = data.ctrl.copy()
         closed = start.copy()
-        _set_named_actuators(
+        set_named_actuators(
             model,
             closed,
             HAND_ACTUATOR_NAMES[:9],
@@ -227,7 +227,7 @@ class SingleTileGrasp:
         plan = self.plan()
 
         target = data.ctrl.copy()
-        _set_named_actuators(model, target, HAND_ACTUATOR_NAMES, HAND_PREPARE_QPOS)
+        set_named_actuators(model, target, HAND_ACTUATOR_NAMES, HAND_PREPARE_QPOS)
         self.controller.move_to(target, 2.0)
 
         target[:7] = plan.pregrasp.joint_positions
