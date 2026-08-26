@@ -34,6 +34,12 @@
 make grasp
 ```
 
+在 MuJoCo 交互窗口中按真实时间播放抓取，并在完成后保持窗口打开：
+
+```bash
+make grasp-view
+```
+
 结果快照写入 `outputs/grasp.png`。仅运行动力学、不渲染：
 
 ```bash

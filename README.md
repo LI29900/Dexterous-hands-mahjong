@@ -43,3 +43,9 @@ make snapshot
 ```bash
 make grasp
 ```
+
+在交互式 MuJoCo 窗口实时观看完整抓取过程：
+
+```bash
+make grasp-view
+```

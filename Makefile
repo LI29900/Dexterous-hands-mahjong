@@ -1,4 +1,4 @@
-.PHONY: setup check test lint format sim snapshot grasp
+.PHONY: setup check test lint format sim snapshot grasp grasp-view
 
 PYTHON := .venv/bin/python
 
@@ -30,3 +30,6 @@ snapshot:
 
 grasp:
 	MUJOCO_GL=egl .venv/bin/mahjong-sim grasp
+
+grasp-view:
+	MUJOCO_GL=glfw .venv/bin/mahjong-sim grasp-view

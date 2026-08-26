@@ -22,10 +22,12 @@ class PositionController:
         data: mujoco.MjData,
         *,
         compensated_dofs: int = 29,
+        after_step: Callable[[], None] | None = None,
     ) -> None:
         self.model = model
         self.data = data
         self.compensated_dofs = compensated_dofs
+        self.after_step = after_step
 
     def step(self) -> None:
         """Advance one step while compensating robot bias forces."""
@@ -36,6 +38,8 @@ class PositionController:
             : self.compensated_dofs
         ]
         mujoco.mj_step2(self.model, self.data)
+        if self.after_step is not None:
+            self.after_step()
 
     def move_to(
         self,

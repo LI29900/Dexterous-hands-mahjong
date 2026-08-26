@@ -1,5 +1,6 @@
 """Contact-aware single-tile grasp primitive."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import mujoco
@@ -142,9 +143,9 @@ def tile_contact_state(model: mujoco.MjModel, data: mujoco.MjData) -> TileContac
 class SingleTileGrasp:
     """Plan and execute one deterministic thumb-index tile grasp."""
 
-    def __init__(self, scene: Scene) -> None:
+    def __init__(self, scene: Scene, *, after_step: Callable[[], None] | None = None) -> None:
         self.scene = scene
-        self.controller = PositionController(scene.model, scene.data)
+        self.controller = PositionController(scene.model, scene.data, after_step=after_step)
         self.tile_body_id = mujoco.mj_name2id(scene.model, mujoco.mjtObj.mjOBJ_BODY, "draw_tile")
 
     def plan(self) -> GraspPlan:

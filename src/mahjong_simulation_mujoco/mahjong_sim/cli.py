@@ -108,6 +108,38 @@ def run_grasp_demo(output: Path | None, camera: str, width: int, height: int) ->
     return 0 if result.success else 1
 
 
+def launch_grasp_viewer() -> int:
+    """Play the complete grasp primitive in a synchronized interactive viewer."""
+
+    from mujoco import viewer
+
+    scene = build_scene()
+    with viewer.launch_passive(scene.model, scene.data) as window:
+        previous_sync = time.monotonic()
+
+        def sync_realtime() -> None:
+            nonlocal previous_sync
+            if not window.is_running():
+                return
+            window.sync()
+            elapsed = time.monotonic() - previous_sync
+            remaining = scene.model.opt.timestep - elapsed
+            if remaining > 0:
+                time.sleep(remaining)
+            previous_sync = time.monotonic()
+
+        grasp = SingleTileGrasp(scene, after_step=sync_realtime)
+        result = grasp.run()
+        print(f"grasp_success: {result.success}")
+        print(f"lift_delta_m: {result.lift_delta:.5f}")
+        print(f"contact_penetration_m: {result.contact_penetration:.5f}")
+        print("Grasp playback finished. Close the MuJoCo window to exit.")
+
+        while window.is_running():
+            grasp.controller.step()
+    return 0 if result.success else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="FR3 + Sharpa Wave mahjong simulation")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -128,6 +160,7 @@ def build_parser() -> argparse.ArgumentParser:
     grasp.add_argument("--camera", default="grasp_camera")
     grasp.add_argument("--width", type=int, default=1280)
     grasp.add_argument("--height", type=int, default=720)
+    subparsers.add_parser("grasp-view", help="play the grasp in the interactive MuJoCo viewer")
     return parser
 
 
@@ -148,6 +181,8 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit("--width and --height must be positive")
         output = None if args.no_render else args.output
         return run_grasp_demo(output, args.camera, args.width, args.height)
+    if args.command == "grasp-view":
+        return launch_grasp_viewer()
     raise AssertionError(f"Unhandled command: {args.command}")
 
 

@@ -9,9 +9,16 @@ from mahjong_sim.scene import build_scene
 
 
 def test_contact_aware_grasp_lifts_tile() -> None:
-    result = SingleTileGrasp(build_scene()).run()
+    observed_steps = 0
+
+    def observe_step() -> None:
+        nonlocal observed_steps
+        observed_steps += 1
+
+    result = SingleTileGrasp(build_scene(), after_step=observe_step).run()
 
     assert result.success
+    assert observed_steps > 1_000
     assert result.bilateral_contact
     assert result.lift_delta >= 0.05
     assert result.contact_penetration < 0.003
