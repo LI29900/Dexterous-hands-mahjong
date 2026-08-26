@@ -3,9 +3,11 @@
 import argparse
 import sys
 import time
+from pathlib import Path
 
 import mujoco
 import numpy as np
+from PIL import Image
 
 from mahjong_sim.scene import build_scene
 
@@ -62,6 +64,25 @@ def launch_viewer() -> int:
     return 0
 
 
+def render_snapshot(output: Path, camera: str, width: int, height: int) -> int:
+    """Render one deterministic RGB snapshot using MuJoCo's offscreen renderer."""
+
+    scene = build_scene()
+    renderer = mujoco.Renderer(scene.model, height=height, width=width)
+    try:
+        renderer.update_scene(scene.data, camera=camera)
+        rgb = renderer.render()
+    finally:
+        renderer.close()
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(rgb).save(output)
+    print(f"snapshot: {output.resolve()}")
+    print(f"camera: {camera}")
+    print(f"resolution: {width}x{height}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="FR3 + Sharpa Wave mahjong simulation")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -69,6 +90,12 @@ def build_parser() -> argparse.ArgumentParser:
     check = subparsers.add_parser("check", help="compile and run a headless smoke test")
     check.add_argument("--duration", type=float, default=1.0, help="simulation seconds")
     subparsers.add_parser("view", help="launch the interactive MuJoCo viewer")
+
+    render = subparsers.add_parser("render", help="save an offscreen scene snapshot")
+    render.add_argument("--output", type=Path, default=Path("outputs/scene.png"))
+    render.add_argument("--camera", default="overview_camera")
+    render.add_argument("--width", type=int, default=1280)
+    render.add_argument("--height", type=int, default=720)
     return parser
 
 
@@ -80,6 +107,10 @@ def main(argv: list[str] | None = None) -> int:
         return check_scene(args.duration)
     if args.command == "view":
         return launch_viewer()
+    if args.command == "render":
+        if args.width <= 0 or args.height <= 0:
+            raise SystemExit("--width and --height must be positive")
+        return render_snapshot(args.output, args.camera, args.width, args.height)
     raise AssertionError(f"Unhandled command: {args.command}")
 
 

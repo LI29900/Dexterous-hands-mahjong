@@ -31,3 +31,9 @@ python3 -m venv .venv
 ```bash
 .venv/bin/mahjong-sim view
 ```
+
+生成无需窗口的场景快照：
+
+```bash
+make snapshot
+```

@@ -7,7 +7,7 @@
 - GPU：NVIDIA GeForce RTX 4060 Laptop GPU
 - Python：3.13
 - MuJoCo：项目固定为 3.11.0
-- GPU 驱动状态：硬件和内核模块可见，但 `nvidia-smi` 当前无法连接驱动
+- GPU 驱动状态：硬件和内核模块可见，EGL 离屏渲染已验证；`nvidia-smi` 当前无法连接驱动
 
 MuJoCo 的动力学和无界面回归测试先使用 CPU。GPU 驱动问题不阻塞模型加载、控制逻辑和
 物理测试；启用交互式 GPU 渲染前需要单独排查。

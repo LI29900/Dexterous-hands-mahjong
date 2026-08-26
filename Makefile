@@ -1,4 +1,4 @@
-.PHONY: setup check test lint format sim
+.PHONY: setup check test lint format sim snapshot
 
 PYTHON := .venv/bin/python
 
@@ -24,3 +24,6 @@ check: lint test
 
 sim:
 	.venv/bin/mahjong-sim view
+
+snapshot:
+	MUJOCO_GL=egl .venv/bin/mahjong-sim render

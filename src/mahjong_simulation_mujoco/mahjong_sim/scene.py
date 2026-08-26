@@ -117,6 +117,8 @@ def build_spec(config: SimulationConfig | None = None) -> mujoco.MjSpec:
     # Preserve the hand's compliant elliptic contact settings during attachment.
     arm.option.impratio = 10.0
     arm.option.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
+    arm.visual.global_.offwidth = 1920
+    arm.visual.global_.offheight = 1080
     arm.modelname = "fr3_sharpa_mahjong_mvp"
     arm.attach(hand, site=arm.site("attachment_site"), prefix="sharpa/")
     arm.add_exclude(
