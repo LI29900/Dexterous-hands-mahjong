@@ -11,6 +11,12 @@ from PIL import Image
 
 from mahjong_sim.cycle import CycleResult, FullTileCycle
 from mahjong_sim.grasp import SingleTileGrasp
+from mahjong_sim.perception import (
+    PerceptionCapture,
+    TileObservation,
+    VirtualTilePerception,
+    save_debug_overlay,
+)
 from mahjong_sim.place import PlaceResult, TileObservePlace
 from mahjong_sim.scene import Scene, build_scene
 
@@ -211,6 +217,8 @@ def _print_cycle_result(result: CycleResult) -> None:
     print(f"phases: {','.join(result.phases)}")
     print(f"rack_place_success: {result.rack_place.success}")
     print(f"rack_pick_success: {result.rack_pick is not None and result.rack_pick.success}")
+    if result.observation is not None:
+        _print_observation(result.observation)
     print(
         "final_tile_position_m: " + " ".join(f"{value:.5f}" for value in result.final_tile_position)
     )
@@ -221,12 +229,68 @@ def _print_cycle_result(result: CycleResult) -> None:
     print(f"maximum_environment_penetration_m: {result.maximum_environment_penetration:.5f}")
 
 
-def run_cycle_demo(output: Path | None, camera: str, width: int, height: int) -> int:
+def _print_observation(observation: TileObservation) -> None:
+    print(f"perception_success: {observation.success}")
+    print(f"tile_class: {observation.tile_class}")
+    print(f"marker_count: {observation.marker_count}")
+    print(f"perception_confidence: {observation.confidence:.5f}")
+    print(f"registration_rms_m: {observation.registration_rms:.6f}")
+    if observation.position is not None:
+        print(
+            "estimated_tile_position_m: "
+            + " ".join(f"{value:.5f}" for value in observation.position)
+        )
+
+
+def run_perception_demo(output: Path, width: int, height: int) -> int:
+    """Move to the observation pose and save an annotated RGB-D estimate."""
+
+    scene = build_scene()
+    pipeline = VirtualTilePerception(scene, width=width, height=height)
+    captures: list[PerceptionCapture] = []
+    place_result = TileObservePlace(
+        scene,
+        on_observation=lambda: captures.append(pipeline.observe()),
+    ).run()
+    if not captures:
+        print("perception_success: False")
+        print("failure_stage: observation_callback")
+        return 1
+    capture = captures[0]
+    _print_observation(capture.observation)
+    save_debug_overlay(capture, output)
+    print(f"perception_overlay: {output.resolve()}")
+    return 0 if capture.observation.success and place_result.success else 1
+
+
+def run_cycle_demo(
+    output: Path | None,
+    camera: str,
+    width: int,
+    height: int,
+    *,
+    use_perception: bool,
+    perception_output: Path,
+) -> int:
     """Execute the full tile task and optionally render its discard result."""
 
     scene = build_scene()
-    result = FullTileCycle(scene).run()
+    captures: list[PerceptionCapture] = []
+    observer = None
+    if use_perception:
+        pipeline = VirtualTilePerception(scene)
+
+        def observe_tile() -> TileObservation:
+            capture = pipeline.observe()
+            captures.append(capture)
+            return capture.observation
+
+        observer = observe_tile
+    result = FullTileCycle(scene, observer=observer).run()
     _print_cycle_result(result)
+    if captures:
+        save_debug_overlay(captures[0], perception_output)
+        print(f"perception_overlay: {perception_output.resolve()}")
     if output is not None:
         save_snapshot(scene, output, camera, width, height)
     return 0 if result.success else 1
@@ -238,6 +302,14 @@ def launch_cycle_viewer() -> int:
     from mujoco import viewer
 
     scene = build_scene()
+    pipeline = VirtualTilePerception(scene)
+    captures: list[PerceptionCapture] = []
+
+    def observe_tile() -> TileObservation:
+        capture = pipeline.observe()
+        captures.append(capture)
+        return capture.observation
+
     with viewer.launch_passive(scene.model, scene.data) as window:
         previous_sync = time.monotonic()
         camera_by_phase = {
@@ -275,9 +347,14 @@ def launch_cycle_viewer() -> int:
             scene,
             after_step=sync_realtime,
             on_phase=select_phase_camera,
+            observer=observe_tile,
         )
         result = primitive.run()
         _print_cycle_result(result)
+        if captures:
+            perception_output = Path("outputs/perception.png")
+            save_debug_overlay(captures[0], perception_output)
+            print(f"perception_overlay: {perception_output.resolve()}")
         print("Full-cycle playback finished. Close the MuJoCo window to exit.")
 
         if primitive.controller is not None:
@@ -318,6 +395,13 @@ def build_parser() -> argparse.ArgumentParser:
         "place-view", help="play grasp through rack placement in the interactive viewer"
     )
 
+    perceive = subparsers.add_parser(
+        "perceive", help="classify and estimate the tile pose from virtual RGB-D"
+    )
+    perceive.add_argument("--output", type=Path, default=Path("outputs/perception.png"))
+    perceive.add_argument("--width", type=int, default=640)
+    perceive.add_argument("--height", type=int, default=480)
+
     cycle = subparsers.add_parser(
         "cycle", help="run the complete draw, rack, regrasp, and discard task"
     )
@@ -326,6 +410,12 @@ def build_parser() -> argparse.ArgumentParser:
     cycle.add_argument("--camera", default="discard_camera")
     cycle.add_argument("--width", type=int, default=1280)
     cycle.add_argument("--height", type=int, default=720)
+    cycle.add_argument("--no-perception", action="store_true")
+    cycle.add_argument(
+        "--perception-output",
+        type=Path,
+        default=Path("outputs/perception.png"),
+    )
     subparsers.add_parser(
         "cycle-view", help="play the complete tile task in the interactive viewer"
     )
@@ -358,11 +448,22 @@ def main(argv: list[str] | None = None) -> int:
         return run_place_demo(output, args.camera, args.width, args.height)
     if args.command == "place-view":
         return launch_place_viewer()
+    if args.command == "perceive":
+        if args.width <= 0 or args.height <= 0:
+            raise SystemExit("--width and --height must be positive")
+        return run_perception_demo(args.output, args.width, args.height)
     if args.command == "cycle":
         if args.width <= 0 or args.height <= 0:
             raise SystemExit("--width and --height must be positive")
         output = None if args.no_render else args.output
-        return run_cycle_demo(output, args.camera, args.width, args.height)
+        return run_cycle_demo(
+            output,
+            args.camera,
+            args.width,
+            args.height,
+            use_perception=not args.no_perception,
+            perception_output=args.perception_output,
+        )
     if args.command == "cycle-view":
         return launch_cycle_viewer()
     raise AssertionError(f"Unhandled command: {args.command}")

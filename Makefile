@@ -1,4 +1,4 @@
-.PHONY: setup check test lint format sim snapshot grasp grasp-view place place-view cycle cycle-view
+.PHONY: setup check test lint format sim snapshot grasp grasp-view place place-view perceive cycle cycle-view
 
 PYTHON := .venv/bin/python
 
@@ -17,7 +17,7 @@ format:
 	$(PYTHON) -m ruff format src tests
 
 test:
-	$(PYTHON) -m pytest
+	MUJOCO_GL=egl $(PYTHON) -m pytest
 
 check: lint test
 	.venv/bin/mahjong-sim check --duration 3
@@ -39,6 +39,9 @@ place:
 
 place-view:
 	MUJOCO_GL=glfw .venv/bin/mahjong-sim place-view
+
+perceive:
+	MUJOCO_GL=egl .venv/bin/mahjong-sim perceive
 
 cycle:
 	MUJOCO_GL=egl .venv/bin/mahjong-sim cycle

@@ -57,10 +57,17 @@ def tile_has_hand_contact(model: mujoco.MjModel, data: mujoco.MjData) -> bool:
 class TileObservePlace:
     """Execute grasp, fixed observation, rack release, and hand retreat."""
 
-    def __init__(self, scene: Scene, *, after_step: Callable[[], None] | None = None) -> None:
+    def __init__(
+        self,
+        scene: Scene,
+        *,
+        after_step: Callable[[], None] | None = None,
+        on_observation: Callable[[], None] | None = None,
+    ) -> None:
         self.scene = scene
         self.grasp = SingleTileGrasp(scene, after_step=after_step)
         self.controller = self.grasp.controller
+        self.on_observation = on_observation
         self.tile_body_id = mujoco.mj_name2id(scene.model, mujoco.mjtObj.mjOBJ_BODY, "draw_tile")
         self.wrist_site_id = mujoco.mj_name2id(
             scene.model, mujoco.mjtObj.mjOBJ_SITE, "sharpa/wrist_site"
@@ -111,9 +118,11 @@ class TileObservePlace:
         )
 
         observation_ik = self._move_wrist(OBSERVATION_WRIST_POSITION, 2.5)
+        self.controller.hold(0.5)
         observation_position = data.xpos[self.tile_body_id].copy()
         observation_contact = tile_contact_state(model, data).bilateral
-        self.controller.hold(0.5)
+        if self.on_observation is not None:
+            self.on_observation()
         if not observation_contact:
             return PlaceResult(
                 success=False,

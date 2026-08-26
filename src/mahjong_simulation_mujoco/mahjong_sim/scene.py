@@ -15,6 +15,16 @@ RACK_SLOT_CENTER = np.array([0.42, -0.26], dtype=float)
 RACK_BASE_TOP = 0.018
 RACK_RAIL_TOP = 0.022
 DISCARD_CENTER = np.array([0.65, 0.18], dtype=float)
+TILE_FACE_MARKERS_YZ = np.array(
+    [
+        [-0.009, 0.013],
+        [0.008, 0.008],
+        [-0.002, -0.012],
+    ],
+    dtype=float,
+)
+TILE_FACE_MARKER_SITE_OFFSET = 0.0002
+TILE_FACE_MARKER_HALF_THICKNESS = 0.00025
 
 
 @dataclass(frozen=True)
@@ -98,15 +108,17 @@ def _add_environment(spec: mujoco.MjSpec, config: SimulationConfig) -> None:
         rgba=[1.0, 0.1, 0.1, 0.8],
     )
     # Three visual-only pips make the +X face observable and verify face-up discard.
-    for index, (y_position, z_position) in enumerate(
-        ((-0.007, 0.011), (0.0, 0.0), (0.007, -0.011))
-    ):
+    for index, (y_position, z_position) in enumerate(TILE_FACE_MARKERS_YZ):
         tile.add_site(
             name=f"draw_tile_face_pip_{index}",
             type=mujoco.mjtGeom.mjGEOM_CYLINDER,
-            pos=[config.tile.height / 2 + 0.0002, y_position, z_position],
+            pos=[
+                config.tile.height / 2 + TILE_FACE_MARKER_SITE_OFFSET,
+                y_position,
+                z_position,
+            ],
             quat=[0.70710678, 0.0, 0.70710678, 0.0],
-            size=[0.0028, 0.00025, 0.0],
+            size=[0.0028, TILE_FACE_MARKER_HALF_THICKNESS, 0.0],
             rgba=[0.75, 0.03, 0.03, 1.0],
         )
 
@@ -128,6 +140,13 @@ def _add_environment(spec: mujoco.MjSpec, config: SimulationConfig) -> None:
         mode=mujoco.mjtCamLight.mjCAMLIGHT_TARGETBODY,
         targetbody="draw_tile",
         fovy=32.0,
+    )
+    world.add_camera(
+        name="inspection_camera",
+        pos=[0.88, -0.05, 0.36],
+        mode=mujoco.mjtCamLight.mjCAMLIGHT_TARGETBODY,
+        targetbody="draw_tile",
+        fovy=24.0,
     )
     world.add_camera(
         name="rack_camera",

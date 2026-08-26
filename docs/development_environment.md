@@ -24,9 +24,11 @@ python3 -m venv .venv
 ## 质量检查
 
 ```bash
-.venv/bin/python -m pytest
+MUJOCO_GL=egl .venv/bin/python -m pytest
 .venv/bin/python -m ruff check .
 ```
+
+测试套件包含 MuJoCo RGB-D 离屏渲染，因此在当前 NVIDIA 主机上使用 EGL。
 
 也可以使用统一入口：
 

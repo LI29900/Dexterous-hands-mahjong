@@ -1,8 +1,10 @@
 from dataclasses import replace
 
+import numpy as np
 import pytest
 from mahjong_sim.config import load_config
 from mahjong_sim.cycle import FullTileCycle
+from mahjong_sim.perception import TileObservation
 from mahjong_sim.scene import DISCARD_CENTER, build_scene
 
 
@@ -43,3 +45,30 @@ def test_complete_cycle_covers_specified_tile_mass_range(mass: float) -> None:
     assert result.discard_height_error < 0.004
     assert result.face_up_score > 0.95
     assert result.maximum_environment_penetration < 0.001
+
+
+def test_cycle_stops_after_failed_observation() -> None:
+    failed_observation = TileObservation(
+        success=False,
+        tile_class="unknown",
+        marker_count=0,
+        position=None,
+        rotation=None,
+        registration_rms=float("inf"),
+        confidence=0.0,
+        tile_mask_pixels=0,
+        tile_bbox_xyxy=None,
+        marker_centroids_xy=np.empty((0, 2)),
+        marker_areas=(),
+    )
+
+    result = FullTileCycle(
+        build_scene(),
+        observer=lambda: failed_observation,
+    ).run()
+
+    assert not result.success
+    assert result.failure_stage == "perception"
+    assert result.phases == ("draw_to_rack",)
+    assert result.rack_place.success
+    assert result.rack_pick is None

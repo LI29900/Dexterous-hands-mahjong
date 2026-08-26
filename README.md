@@ -64,11 +64,21 @@ make place-view
 
 窗口会先用全局视角播放，完成后自动切换到牌架特写。
 
+从固定观察相机获取 RGB、深度和分割，识别三筒并估计 6D 位姿：
+
+```bash
+make perceive
+```
+
+标注结果写入 `outputs/perception.png`。
+
 运行“摸牌—观察—入架—再抓取—牌面朝上弃牌”完整循环：
 
 ```bash
 make cycle
 ```
+
+`make cycle` 默认在观察位执行虚拟 RGB-D 识别，识别失败时不会继续从牌架取牌。
 
 在 MuJoCo 窗口中实时观看，视角会根据牌架取牌和弃牌阶段自动切换：
 

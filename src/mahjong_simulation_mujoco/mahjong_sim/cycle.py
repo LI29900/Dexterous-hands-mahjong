@@ -17,6 +17,7 @@ from mahjong_sim.grasp import (
 )
 from mahjong_sim.kinematics import IKResult, solve_site_pose
 from mahjong_sim.motion import PositionController
+from mahjong_sim.perception import TileObservation
 from mahjong_sim.place import PlaceResult, TileObservePlace, tile_has_hand_contact
 from mahjong_sim.scene import DISCARD_CENTER, Scene
 
@@ -50,6 +51,7 @@ class CycleResult:
     phases: tuple[str, ...]
     rack_place: PlaceResult
     rack_pick: GraspResult | None
+    observation: TileObservation | None
     final_tile_position: np.ndarray
     discard_xy_error: float
     discard_height_error: float
@@ -71,10 +73,13 @@ class FullTileCycle:
         *,
         after_step: Callable[[], None] | None = None,
         on_phase: Callable[[str], None] | None = None,
+        observer: Callable[[], TileObservation] | None = None,
     ) -> None:
         self.scene = scene
         self.external_after_step = after_step
         self.on_phase = on_phase
+        self.observer = observer
+        self.observation: TileObservation | None = None
         self.controller: PositionController | None = None
         self.maximum_environment_penetration = 0.0
         self.phases: list[str] = []
@@ -103,6 +108,10 @@ class FullTileCycle:
         self.phases.append(name)
         if self.on_phase is not None:
             self.on_phase(name)
+
+    def _observe_tile(self) -> None:
+        if self.observer is not None:
+            self.observation = self.observer()
 
     def _move_wrist(
         self,
@@ -172,6 +181,9 @@ class FullTileCycle:
             rack_place.success
             and rack_pick is not None
             and rack_pick.success
+            and (
+                self.observer is None or (self.observation is not None and self.observation.success)
+            )
             and rack_pick.contact_penetration <= 0.003
             and released
             and discard_xy_error <= 0.015
@@ -187,6 +199,7 @@ class FullTileCycle:
             phases=tuple(self.phases),
             rack_place=rack_place,
             rack_pick=rack_pick,
+            observation=self.observation,
             final_tile_position=final_position,
             discard_xy_error=discard_xy_error,
             discard_height_error=discard_height_error,
@@ -203,7 +216,11 @@ class FullTileCycle:
         """Execute and validate one complete single-tile task."""
 
         self._phase("draw_to_rack")
-        place_primitive = TileObservePlace(self.scene, after_step=self._after_step)
+        place_primitive = TileObservePlace(
+            self.scene,
+            after_step=self._after_step,
+            on_observation=self._observe_tile if self.observer is not None else None,
+        )
         self.controller = place_primitive.controller
         rack_place = place_primitive.run()
         if not rack_place.success:
@@ -211,6 +228,12 @@ class FullTileCycle:
                 rack_place=rack_place,
                 rack_pick=None,
                 failure_stage="draw_to_rack",
+            )
+        if self.observer is not None and (self.observation is None or not self.observation.success):
+            return self._result(
+                rack_place=rack_place,
+                rack_pick=None,
+                failure_stage="perception",
             )
 
         self._phase("rack_pick")

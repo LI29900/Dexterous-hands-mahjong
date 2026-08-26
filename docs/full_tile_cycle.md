@@ -12,6 +12,8 @@
 6. `complete`：手部向上撤离 120 mm，核验位置、高度、牌面方向和碰撞。
 
 翻牌路径使用抓取后实测的“麻将牌—手腕”相对变换，而不是假定牌在手中完全居中。
+在 `draw_to_rack` 的固定观察位，默认从虚拟 RGB-D 相机识别牌面并估计位姿；
+如果识别失败，循环在牌已安全入架后停止，不再执行牌架取牌。
 
 ## 验收条件
 
@@ -37,14 +39,14 @@ make cycle
 make cycle-view
 ```
 
-仅执行动力学验证：
+默认同时输出 `outputs/perception.png` 视觉调试图。仅执行动力学验证：
 
 ```bash
-.venv/bin/mahjong-sim cycle --no-render
+MUJOCO_GL=egl .venv/bin/mahjong-sim cycle --no-render --no-perception
 ```
 
 ## 尚未接入
 
 - 牌墙及多张牌的选择。
-- 虚拟相机牌面分类和位姿估计，当前仍使用仿真真值。
+- 视觉位姿已进入任务验收，但当前操作轨迹仍使用仿真真值规划。
 - 随机接触摩擦、控制延迟和失败自动恢复。

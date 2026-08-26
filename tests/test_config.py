@@ -20,3 +20,12 @@ def test_robot_variant_is_frozen() -> None:
     assert config.arm_model == "franka_research_3"
     assert config.hand_model == "sharpa_wave"
     assert config.hand_side == "right"
+
+
+def test_virtual_perception_configuration() -> None:
+    perception = load_config().perception
+
+    assert perception.camera_name == "inspection_camera"
+    assert perception.image_width == 640
+    assert perception.image_height == 480
+    assert perception.marked_tile_class == "three_dots"

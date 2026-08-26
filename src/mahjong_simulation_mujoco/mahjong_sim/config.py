@@ -38,6 +38,24 @@ class TileConfig:
 
 
 @dataclass(frozen=True)
+class PerceptionConfig:
+    """Fixed virtual-camera and marked-tile configuration."""
+
+    camera_name: str
+    image_width: int
+    image_height: int
+    marked_tile_class: str
+
+    def validate(self) -> None:
+        if not self.camera_name:
+            raise ValueError("Perception camera_name cannot be empty")
+        if self.image_width <= 0 or self.image_height <= 0:
+            raise ValueError("Perception image dimensions must be positive")
+        if not self.marked_tile_class:
+            raise ValueError("Perception marked_tile_class cannot be empty")
+
+
+@dataclass(frozen=True)
 class SimulationConfig:
     """Subset of project configuration needed to build the initial simulation."""
 
@@ -45,6 +63,7 @@ class SimulationConfig:
     hand_model: str
     hand_side: str
     tile: TileConfig
+    perception: PerceptionConfig
 
 
 def _required(mapping: dict[str, Any], key: str, source: Path) -> Any:
@@ -65,6 +84,7 @@ def load_config(path: Path = CONFIG_PATH) -> SimulationConfig:
 
     robot = _required(raw, "robot", path)
     tile_raw = _required(raw, "mahjong_tile", path)
+    perception_raw = _required(raw, "perception", path)
     size = _required(tile_raw, "size_m", path)
     mass = _required(tile_raw, "mass_kg", path)
 
@@ -77,12 +97,20 @@ def load_config(path: Path = CONFIG_PATH) -> SimulationConfig:
         maximum_mass=float(_required(mass, "maximum", path)),
     )
     tile.validate()
+    perception = PerceptionConfig(
+        camera_name=str(_required(perception_raw, "camera_name", path)),
+        image_width=int(_required(perception_raw, "image_width", path)),
+        image_height=int(_required(perception_raw, "image_height", path)),
+        marked_tile_class=str(_required(perception_raw, "marked_tile_class", path)),
+    )
+    perception.validate()
 
     config = SimulationConfig(
         arm_model=str(_required(_required(robot, "arm", path), "model", path)),
         hand_model=str(_required(_required(robot, "hand", path), "model", path)),
         hand_side=str(_required(_required(robot, "hand", path), "side", path)),
         tile=tile,
+        perception=perception,
     )
     if config.arm_model != "franka_research_3":
         raise ValueError(f"Initial scene supports franka_research_3, got {config.arm_model}")
