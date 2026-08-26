@@ -1,0 +1,91 @@
+"""Typed access to the MVP YAML configuration."""
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from mahjong_sim.paths import CONFIG_PATH
+
+
+@dataclass(frozen=True)
+class TileConfig:
+    """Physical parameters for one mahjong tile, expressed in SI units."""
+
+    length: float
+    width: float
+    height: float
+    nominal_mass: float
+    minimum_mass: float
+    maximum_mass: float
+
+    @property
+    def half_size(self) -> tuple[float, float, float]:
+        """MuJoCo box half-size for a standing tile: depth, width, height."""
+
+        return (self.height / 2, self.width / 2, self.length / 2)
+
+    def validate(self) -> None:
+        dimensions = (self.length, self.width, self.height)
+        if any(value <= 0 for value in dimensions):
+            raise ValueError(f"Tile dimensions must be positive, got {dimensions}")
+        if not 0 < self.minimum_mass <= self.nominal_mass <= self.maximum_mass:
+            raise ValueError(
+                "Tile masses must satisfy 0 < minimum <= nominal <= maximum, got "
+                f"{self.minimum_mass}, {self.nominal_mass}, {self.maximum_mass}"
+            )
+
+
+@dataclass(frozen=True)
+class SimulationConfig:
+    """Subset of project configuration needed to build the initial simulation."""
+
+    arm_model: str
+    hand_model: str
+    hand_side: str
+    tile: TileConfig
+
+
+def _required(mapping: dict[str, Any], key: str, source: Path) -> Any:
+    try:
+        return mapping[key]
+    except KeyError as error:
+        raise ValueError(f"Missing required key '{key}' in {source}") from error
+
+
+def load_config(path: Path = CONFIG_PATH) -> SimulationConfig:
+    """Load and validate the simulation configuration."""
+
+    with path.open(encoding="utf-8") as stream:
+        raw = yaml.safe_load(stream)
+
+    if not isinstance(raw, dict):
+        raise ValueError(f"Expected a YAML mapping in {path}")
+
+    robot = _required(raw, "robot", path)
+    tile_raw = _required(raw, "mahjong_tile", path)
+    size = _required(tile_raw, "size_m", path)
+    mass = _required(tile_raw, "mass_kg", path)
+
+    tile = TileConfig(
+        length=float(_required(size, "length", path)),
+        width=float(_required(size, "width", path)),
+        height=float(_required(size, "height", path)),
+        nominal_mass=float(_required(mass, "nominal", path)),
+        minimum_mass=float(_required(mass, "minimum", path)),
+        maximum_mass=float(_required(mass, "maximum", path)),
+    )
+    tile.validate()
+
+    config = SimulationConfig(
+        arm_model=str(_required(_required(robot, "arm", path), "model", path)),
+        hand_model=str(_required(_required(robot, "hand", path), "model", path)),
+        hand_side=str(_required(_required(robot, "hand", path), "side", path)),
+        tile=tile,
+    )
+    if config.arm_model != "franka_research_3":
+        raise ValueError(f"Initial scene supports franka_research_3, got {config.arm_model}")
+    if config.hand_model != "sharpa_wave" or config.hand_side != "right":
+        raise ValueError("Initial scene supports the right Sharpa Wave hand")
+    return config

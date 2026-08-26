@@ -1,0 +1,22 @@
+import pytest
+from mahjong_sim.config import load_config
+
+
+def test_mvp_tile_dimensions_and_mass() -> None:
+    tile = load_config().tile
+
+    assert tile.length == pytest.approx(0.042)
+    assert tile.width == pytest.approx(0.031)
+    assert tile.height == pytest.approx(0.022)
+    assert tile.nominal_mass == pytest.approx(0.00825)
+    assert tile.minimum_mass == pytest.approx(0.0075)
+    assert tile.maximum_mass == pytest.approx(0.009)
+    assert tile.half_size == pytest.approx((0.011, 0.0155, 0.021))
+
+
+def test_robot_variant_is_frozen() -> None:
+    config = load_config()
+
+    assert config.arm_model == "franka_research_3"
+    assert config.hand_model == "sharpa_wave"
+    assert config.hand_side == "right"

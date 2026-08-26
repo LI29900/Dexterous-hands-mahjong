@@ -1,0 +1,26 @@
+.PHONY: setup check test lint format sim
+
+PYTHON := .venv/bin/python
+
+setup:
+	git submodule update --init --recursive --depth 1
+	python3 -m venv .venv
+	$(PYTHON) -m pip install -r requirements.lock
+	$(PYTHON) -m pip install --no-build-isolation --no-deps -e .
+
+lint:
+	$(PYTHON) -m ruff check .
+	$(PYTHON) -m ruff format --check src tests
+
+format:
+	$(PYTHON) -m ruff check src tests --fix
+	$(PYTHON) -m ruff format src tests
+
+test:
+	$(PYTHON) -m pytest
+
+check: lint test
+	.venv/bin/mahjong-sim check --duration 3
+
+sim:
+	.venv/bin/mahjong-sim view

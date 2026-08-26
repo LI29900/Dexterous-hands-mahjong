@@ -1,0 +1,168 @@
+"""Build the initial FR3 + Sharpa Wave mahjong scene."""
+
+from dataclasses import dataclass
+
+import mujoco
+import numpy as np
+
+from mahjong_sim.config import SimulationConfig, load_config
+from mahjong_sim.paths import FR3_MODEL_PATH, SHARPA_RIGHT_MODEL_PATH
+
+FR3_HOME_QPOS = np.array([0.0, -0.35, 0.0, -1.95, 0.0, 1.65, 0.785], dtype=float)
+TILE_INITIAL_POS = np.array([0.52, 0.0, 0.0215], dtype=float)
+TILE_INITIAL_QUAT = np.array([1.0, 0.0, 0.0, 0.0], dtype=float)
+
+
+@dataclass(frozen=True)
+class Scene:
+    """Compiled MuJoCo model and initialized runtime data."""
+
+    model: mujoco.MjModel
+    data: mujoco.MjData
+    config: SimulationConfig
+
+
+def _require_model_assets() -> None:
+    missing = [path for path in (FR3_MODEL_PATH, SHARPA_RIGHT_MODEL_PATH) if not path.is_file()]
+    if missing:
+        missing_text = ", ".join(str(path) for path in missing)
+        raise FileNotFoundError(
+            "MuJoCo model assets are missing. Run "
+            f"'git submodule update --init --recursive --depth 1'. Missing: {missing_text}"
+        )
+
+
+def _add_environment(spec: mujoco.MjSpec, config: SimulationConfig) -> None:
+    world = spec.worldbody
+
+    # The tabletop top surface is z=0, matching the FR3 base mounting plane.
+    world.add_geom(
+        name="tabletop",
+        type=mujoco.mjtGeom.mjGEOM_BOX,
+        pos=[0.42, 0.0, -0.025],
+        size=[0.7, 0.55, 0.025],
+        rgba=[0.08, 0.34, 0.22, 1.0],
+        friction=[0.7, 0.02, 0.002],
+        contype=1,
+        conaffinity=1,
+    )
+
+    # A shallow rack establishes repeatable slots without hiding contact behavior.
+    world.add_geom(
+        name="tile_rack_base",
+        type=mujoco.mjtGeom.mjGEOM_BOX,
+        pos=[0.42, -0.26, 0.009],
+        size=[0.18, 0.055, 0.009],
+        rgba=[0.18, 0.18, 0.2, 1.0],
+        friction=[0.8, 0.02, 0.002],
+    )
+    for index, y_offset in enumerate((-0.045, -0.015, 0.015, 0.045)):
+        world.add_geom(
+            name=f"tile_rack_divider_{index}",
+            type=mujoco.mjtGeom.mjGEOM_BOX,
+            pos=[0.42, -0.26 + y_offset, 0.026],
+            size=[0.18, 0.002, 0.017],
+            rgba=[0.24, 0.24, 0.27, 1.0],
+        )
+
+    tile = world.add_body(name="draw_tile", pos=TILE_INITIAL_POS)
+    tile.add_freejoint(name="draw_tile_freejoint")
+    tile.add_geom(
+        name="draw_tile_collision",
+        type=mujoco.mjtGeom.mjGEOM_BOX,
+        size=config.tile.half_size,
+        mass=config.tile.nominal_mass,
+        rgba=[0.94, 0.89, 0.72, 1.0],
+        friction=[0.65, 0.01, 0.001],
+        solref=[0.008, 1.0],
+        condim=4,
+    )
+    tile.add_site(
+        name="draw_tile_center",
+        size=[0.003],
+        rgba=[1.0, 0.1, 0.1, 0.8],
+    )
+
+    world.add_camera(
+        name="overhead_camera",
+        pos=[0.42, 0.0, 1.35],
+        quat=[1.0, 0.0, 0.0, 0.0],
+        fovy=48.0,
+    )
+    world.add_camera(
+        name="overview_camera",
+        pos=[1.15, -1.0, 0.9],
+        xyaxes=[0.66, 0.75, 0.0, -0.36, 0.32, 0.88],
+        fovy=50.0,
+    )
+    world.add_light(
+        name="key_light",
+        pos=[0.2, -0.2, 1.5],
+        dir=[0.1, 0.1, -1.0],
+        diffuse=[0.85, 0.85, 0.85],
+        specular=[0.2, 0.2, 0.2],
+        castshadow=1,
+    )
+
+
+def build_spec(config: SimulationConfig | None = None) -> mujoco.MjSpec:
+    """Compose robot assets and environment into one editable MuJoCo spec."""
+
+    _require_model_assets()
+    config = config or load_config()
+
+    arm = mujoco.MjSpec.from_file(str(FR3_MODEL_PATH))
+    hand = mujoco.MjSpec.from_file(str(SHARPA_RIGHT_MODEL_PATH))
+
+    # Preserve the hand's compliant elliptic contact settings during attachment.
+    arm.option.impratio = 10.0
+    arm.option.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
+    arm.modelname = "fr3_sharpa_mahjong_mvp"
+    arm.attach(hand, site=arm.site("attachment_site"), prefix="sharpa/")
+    arm.add_exclude(
+        name="wrist_mount_exclusion",
+        bodyname1="fr3_link7",
+        bodyname2="sharpa/right_hand_C_MC",
+    )
+
+    _add_environment(arm, config)
+    return arm
+
+
+def _set_joint_position(
+    model: mujoco.MjModel, data: mujoco.MjData, name: str, value: float
+) -> None:
+    joint_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
+    if joint_id < 0:
+        raise KeyError(f"Joint not found: {name}")
+    data.qpos[model.jnt_qposadr[joint_id]] = value
+
+
+def initialize_data(model: mujoco.MjModel) -> mujoco.MjData:
+    """Create deterministic initial state and matching position-control targets."""
+
+    data = mujoco.MjData(model)
+    for index, value in enumerate(FR3_HOME_QPOS, start=1):
+        _set_joint_position(model, data, f"fr3_joint{index}", float(value))
+
+    tile_joint_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "draw_tile_freejoint")
+    tile_qpos_adr = model.jnt_qposadr[tile_joint_id]
+    data.qpos[tile_qpos_adr : tile_qpos_adr + 3] = TILE_INITIAL_POS
+    data.qpos[tile_qpos_adr + 3 : tile_qpos_adr + 7] = TILE_INITIAL_QUAT
+
+    # Every imported robot actuator is a joint position actuator.
+    for actuator_id in range(model.nu):
+        joint_id = model.actuator_trnid[actuator_id, 0]
+        data.ctrl[actuator_id] = data.qpos[model.jnt_qposadr[joint_id]]
+
+    mujoco.mj_forward(model, data)
+    return data
+
+
+def build_scene(config: SimulationConfig | None = None) -> Scene:
+    """Compile and initialize the complete MVP scene."""
+
+    resolved_config = config or load_config()
+    model = build_spec(resolved_config).compile()
+    data = initialize_data(model)
+    return Scene(model=model, data=data, config=resolved_config)

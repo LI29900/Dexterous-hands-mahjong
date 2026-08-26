@@ -15,3 +15,19 @@
 
 当前第一版配置为 Franka Research 3 + Sharpa Wave 右手，需求基线见
 `docs/mvp_requirements.md`，机器可读参数见 `config/mvp.yaml`。
+
+## 快速开始
+
+```bash
+git submodule update --init --recursive --depth 1
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.lock
+.venv/bin/python -m pip install --no-build-isolation --no-deps -e .
+.venv/bin/mahjong-sim check
+```
+
+交互式查看场景：
+
+```bash
+.venv/bin/mahjong-sim view
+```
