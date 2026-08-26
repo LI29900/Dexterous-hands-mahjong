@@ -13,7 +13,8 @@ TILE_INITIAL_POS = np.array([0.52, 0.0, 0.0215], dtype=float)
 TILE_INITIAL_QUAT = np.array([1.0, 0.0, 0.0, 0.0], dtype=float)
 RACK_SLOT_CENTER = np.array([0.42, -0.26], dtype=float)
 RACK_BASE_TOP = 0.018
-RACK_RAIL_TOP = 0.030
+RACK_RAIL_TOP = 0.022
+DISCARD_CENTER = np.array([0.65, 0.18], dtype=float)
 
 
 @dataclass(frozen=True)
@@ -50,8 +51,8 @@ def _add_environment(spec: mujoco.MjSpec, config: SimulationConfig) -> None:
         conaffinity=1,
     )
 
-    # A shallow rack establishes 36 mm clear slots for a 31 mm-wide tile. The
-    # low rails let the fingertips open above the rack before the tile drops in.
+    # A shallow rack establishes 36 mm clear slots for a 31 mm-wide tile. Its
+    # 4 mm rails locate the tile while letting the fingers re-enter the slot.
     world.add_geom(
         name="tile_rack_base",
         type=mujoco.mjtGeom.mjGEOM_BOX,
@@ -64,10 +65,20 @@ def _add_environment(spec: mujoco.MjSpec, config: SimulationConfig) -> None:
         world.add_geom(
             name=f"tile_rack_divider_{index}",
             type=mujoco.mjtGeom.mjGEOM_BOX,
-            pos=[0.42, -0.26 + y_offset, 0.024],
-            size=[0.18, 0.002, 0.006],
+            pos=[0.42, -0.26 + y_offset, 0.020],
+            size=[0.18, 0.002, 0.002],
             rgba=[0.24, 0.24, 0.27, 1.0],
         )
+
+    world.add_geom(
+        name="discard_zone_visual",
+        type=mujoco.mjtGeom.mjGEOM_BOX,
+        pos=[DISCARD_CENTER[0], DISCARD_CENTER[1], 0.00005],
+        size=[0.08, 0.07, 0.00005],
+        rgba=[0.48, 0.08, 0.06, 1.0],
+        contype=0,
+        conaffinity=0,
+    )
 
     tile = world.add_body(name="draw_tile", pos=TILE_INITIAL_POS)
     tile.add_freejoint(name="draw_tile_freejoint")
@@ -86,6 +97,18 @@ def _add_environment(spec: mujoco.MjSpec, config: SimulationConfig) -> None:
         size=[0.003],
         rgba=[1.0, 0.1, 0.1, 0.8],
     )
+    # Three visual-only pips make the +X face observable and verify face-up discard.
+    for index, (y_position, z_position) in enumerate(
+        ((-0.007, 0.011), (0.0, 0.0), (0.007, -0.011))
+    ):
+        tile.add_site(
+            name=f"draw_tile_face_pip_{index}",
+            type=mujoco.mjtGeom.mjGEOM_CYLINDER,
+            pos=[config.tile.height / 2 + 0.0002, y_position, z_position],
+            quat=[0.70710678, 0.0, 0.70710678, 0.0],
+            size=[0.0028, 0.00025, 0.0],
+            rgba=[0.75, 0.03, 0.03, 1.0],
+        )
 
     world.add_camera(
         name="overhead_camera",
@@ -111,6 +134,13 @@ def _add_environment(spec: mujoco.MjSpec, config: SimulationConfig) -> None:
         pos=[0.78, -0.68, 0.30],
         xyaxes=[0.75, 0.66, 0.0, -0.30, 0.35, 0.89],
         fovy=34.0,
+    )
+    world.add_camera(
+        name="discard_camera",
+        pos=[0.92, -0.15, 0.30],
+        mode=mujoco.mjtCamLight.mjCAMLIGHT_TARGETBODY,
+        targetbody="draw_tile",
+        fovy=32.0,
     )
     world.add_light(
         name="key_light",

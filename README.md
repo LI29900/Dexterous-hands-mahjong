@@ -11,7 +11,7 @@
 - `tools/`：数据处理、标定和开发辅助脚本
 - `datasets/`：视觉及仿真数据，默认不提交大文件
 
-项目当前已完成 FR3 + Sharpa Wave 右手场景以及单牌“抓取—观察—入架”闭环。
+项目当前已完成 FR3 + Sharpa Wave 右手场景，以及单牌“抓取—观察—入架—再抓取—牌面朝上弃牌”闭环。
 
 当前第一版配置为 Franka Research 3 + Sharpa Wave 右手，需求基线见
 `docs/mvp_requirements.md`，机器可读参数见 `config/mvp.yaml`。
@@ -63,3 +63,15 @@ make place-view
 ```
 
 窗口会先用全局视角播放，完成后自动切换到牌架特写。
+
+运行“摸牌—观察—入架—再抓取—牌面朝上弃牌”完整循环：
+
+```bash
+make cycle
+```
+
+在 MuJoCo 窗口中实时观看，视角会根据牌架取牌和弃牌阶段自动切换：
+
+```bash
+make cycle-view
+```

@@ -21,7 +21,7 @@ from mahjong_sim.scene import RACK_BASE_TOP, RACK_RAIL_TOP, RACK_SLOT_CENTER, Sc
 
 OBSERVATION_WRIST_POSITION = np.array([0.55, -0.10, 0.50], dtype=float)
 PREPLACE_CLEARANCE = 0.10
-RELEASE_CLEARANCE = 0.001
+RELEASE_CLEARANCE = 0.009
 
 
 @dataclass(frozen=True)

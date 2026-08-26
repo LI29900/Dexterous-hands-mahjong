@@ -1,4 +1,4 @@
-.PHONY: setup check test lint format sim snapshot grasp grasp-view place place-view
+.PHONY: setup check test lint format sim snapshot grasp grasp-view place place-view cycle cycle-view
 
 PYTHON := .venv/bin/python
 
@@ -39,3 +39,9 @@ place:
 
 place-view:
 	MUJOCO_GL=glfw .venv/bin/mahjong-sim place-view
+
+cycle:
+	MUJOCO_GL=egl .venv/bin/mahjong-sim cycle
+
+cycle-view:
+	MUJOCO_GL=glfw .venv/bin/mahjong-sim cycle-view

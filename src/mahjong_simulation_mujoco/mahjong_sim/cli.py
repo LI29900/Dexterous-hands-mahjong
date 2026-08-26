@@ -9,6 +9,7 @@ import mujoco
 import numpy as np
 from PIL import Image
 
+from mahjong_sim.cycle import CycleResult, FullTileCycle
 from mahjong_sim.grasp import SingleTileGrasp
 from mahjong_sim.place import PlaceResult, TileObservePlace
 from mahjong_sim.scene import Scene, build_scene
@@ -204,6 +205,87 @@ def launch_place_viewer() -> int:
     return 0 if result.success else 1
 
 
+def _print_cycle_result(result: CycleResult) -> None:
+    print(f"cycle_success: {result.success}")
+    print(f"failure_stage: {result.failure_stage or 'none'}")
+    print(f"phases: {','.join(result.phases)}")
+    print(f"rack_place_success: {result.rack_place.success}")
+    print(f"rack_pick_success: {result.rack_pick is not None and result.rack_pick.success}")
+    print(
+        "final_tile_position_m: " + " ".join(f"{value:.5f}" for value in result.final_tile_position)
+    )
+    print(f"discard_xy_error_m: {result.discard_xy_error:.5f}")
+    print(f"discard_height_error_m: {result.discard_height_error:.5f}")
+    print(f"face_up_score: {result.face_up_score:.5f}")
+    print(f"released_from_hand: {result.released_from_hand}")
+    print(f"maximum_environment_penetration_m: {result.maximum_environment_penetration:.5f}")
+
+
+def run_cycle_demo(output: Path | None, camera: str, width: int, height: int) -> int:
+    """Execute the full tile task and optionally render its discard result."""
+
+    scene = build_scene()
+    result = FullTileCycle(scene).run()
+    _print_cycle_result(result)
+    if output is not None:
+        save_snapshot(scene, output, camera, width, height)
+    return 0 if result.success else 1
+
+
+def launch_cycle_viewer() -> int:
+    """Play the complete draw-to-rack-to-discard cycle in real time."""
+
+    from mujoco import viewer
+
+    scene = build_scene()
+    with viewer.launch_passive(scene.model, scene.data) as window:
+        previous_sync = time.monotonic()
+        camera_by_phase = {
+            "draw_to_rack": "overview_camera",
+            "rack_pick": "rack_camera",
+            "discard_transit": "overview_camera",
+            "face_up_rotation": "overview_camera",
+            "discard_release": "discard_camera",
+            "complete": "discard_camera",
+        }
+
+        def select_phase_camera(phase: str) -> None:
+            camera_id = mujoco.mj_name2id(
+                scene.model,
+                mujoco.mjtObj.mjOBJ_CAMERA,
+                camera_by_phase[phase],
+            )
+            window.cam.type = mujoco.mjtCamera.mjCAMERA_FIXED
+            window.cam.fixedcamid = camera_id
+            if window.is_running():
+                window.sync()
+
+        def sync_realtime() -> None:
+            nonlocal previous_sync
+            if not window.is_running():
+                return
+            window.sync()
+            elapsed = time.monotonic() - previous_sync
+            remaining = scene.model.opt.timestep - elapsed
+            if remaining > 0:
+                time.sleep(remaining)
+            previous_sync = time.monotonic()
+
+        primitive = FullTileCycle(
+            scene,
+            after_step=sync_realtime,
+            on_phase=select_phase_camera,
+        )
+        result = primitive.run()
+        _print_cycle_result(result)
+        print("Full-cycle playback finished. Close the MuJoCo window to exit.")
+
+        if primitive.controller is not None:
+            while window.is_running():
+                primitive.controller.step()
+    return 0 if result.success else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="FR3 + Sharpa Wave mahjong simulation")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -235,6 +317,18 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser(
         "place-view", help="play grasp through rack placement in the interactive viewer"
     )
+
+    cycle = subparsers.add_parser(
+        "cycle", help="run the complete draw, rack, regrasp, and discard task"
+    )
+    cycle.add_argument("--output", type=Path, default=Path("outputs/cycle.png"))
+    cycle.add_argument("--no-render", action="store_true")
+    cycle.add_argument("--camera", default="discard_camera")
+    cycle.add_argument("--width", type=int, default=1280)
+    cycle.add_argument("--height", type=int, default=720)
+    subparsers.add_parser(
+        "cycle-view", help="play the complete tile task in the interactive viewer"
+    )
     return parser
 
 
@@ -264,6 +358,13 @@ def main(argv: list[str] | None = None) -> int:
         return run_place_demo(output, args.camera, args.width, args.height)
     if args.command == "place-view":
         return launch_place_viewer()
+    if args.command == "cycle":
+        if args.width <= 0 or args.height <= 0:
+            raise SystemExit("--width and --height must be positive")
+        output = None if args.no_render else args.output
+        return run_cycle_demo(output, args.camera, args.width, args.height)
+    if args.command == "cycle-view":
+        return launch_cycle_viewer()
     raise AssertionError(f"Unhandled command: {args.command}")
 
 

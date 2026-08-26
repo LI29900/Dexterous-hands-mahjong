@@ -1,0 +1,286 @@
+"""Complete deterministic draw, rack, regrasp, and discard cycle."""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+
+import mujoco
+import numpy as np
+
+from mahjong_sim.grasp import (
+    FR3_JOINT_NAMES,
+    GRASP_WRIST_ROTATION,
+    HAND_ACTUATOR_NAMES,
+    HAND_PREPARE_QPOS,
+    GraspResult,
+    SingleTileGrasp,
+    set_named_actuators,
+)
+from mahjong_sim.kinematics import IKResult, solve_site_pose
+from mahjong_sim.motion import PositionController
+from mahjong_sim.place import PlaceResult, TileObservePlace, tile_has_hand_contact
+from mahjong_sim.scene import DISCARD_CENTER, Scene
+
+TRANSIT_WRIST_POSITION = np.array([0.55, -0.10, 0.50], dtype=float)
+DISCARD_HIGH_TILE_POSITION = np.array([DISCARD_CENTER[0], DISCARD_CENTER[1], 0.30])
+DISCARD_RELEASE_HEIGHT = 0.060
+DISCARD_RETREAT_CLEARANCE = 0.12
+DISCARD_FACE_UP_ROTATION = np.array(
+    [
+        [0.0, -1.0, 0.0],
+        [0.0, 0.0, -1.0],
+        [1.0, 0.0, 0.0],
+    ]
+)
+
+
+@dataclass(frozen=True)
+class HeldTileTransform:
+    """Measured tile pose relative to the wrist after the rack grasp."""
+
+    position_in_wrist: np.ndarray
+    rotation_in_wrist: np.ndarray
+
+
+@dataclass(frozen=True)
+class CycleResult:
+    """Outcome and acceptance measurements for the complete single-tile cycle."""
+
+    success: bool
+    failure_stage: str | None
+    phases: tuple[str, ...]
+    rack_place: PlaceResult
+    rack_pick: GraspResult | None
+    final_tile_position: np.ndarray
+    discard_xy_error: float
+    discard_height_error: float
+    face_up_score: float
+    released_from_hand: bool
+    maximum_environment_penetration: float
+    transit_ik_iterations: int
+    upright_transport_ik_iterations: int
+    face_up_ik_iterations: int
+    release_ik_iterations: int
+
+
+class FullTileCycle:
+    """Orchestrate one draw-to-rack-to-face-up-discard task."""
+
+    def __init__(
+        self,
+        scene: Scene,
+        *,
+        after_step: Callable[[], None] | None = None,
+        on_phase: Callable[[str], None] | None = None,
+    ) -> None:
+        self.scene = scene
+        self.external_after_step = after_step
+        self.on_phase = on_phase
+        self.controller: PositionController | None = None
+        self.maximum_environment_penetration = 0.0
+        self.phases: list[str] = []
+        self.tile_body_id = mujoco.mj_name2id(scene.model, mujoco.mjtObj.mjOBJ_BODY, "draw_tile")
+        self.wrist_site_id = mujoco.mj_name2id(
+            scene.model, mujoco.mjtObj.mjOBJ_SITE, "sharpa/wrist_site"
+        )
+
+    def _after_step(self) -> None:
+        model = self.scene.model
+        data = self.scene.data
+        for contact in data.contact:
+            names = " ".join(
+                mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, geom_id) or ""
+                for geom_id in (contact.geom[0], contact.geom[1])
+            )
+            if "sharpa/" in names and ("tabletop" in names or "tile_rack" in names):
+                self.maximum_environment_penetration = max(
+                    self.maximum_environment_penetration,
+                    max(0.0, -float(contact.dist)),
+                )
+        if self.external_after_step is not None:
+            self.external_after_step()
+
+    def _phase(self, name: str) -> None:
+        self.phases.append(name)
+        if self.on_phase is not None:
+            self.on_phase(name)
+
+    def _move_wrist(
+        self,
+        target_position: np.ndarray,
+        target_rotation: np.ndarray,
+        duration: float,
+    ) -> IKResult:
+        if self.controller is None:
+            raise RuntimeError("Cycle controller is not initialized")
+        model = self.scene.model
+        data = self.scene.data
+        solution = solve_site_pose(
+            model,
+            data.qpos,
+            site_name="sharpa/wrist_site",
+            joint_names=FR3_JOINT_NAMES,
+            target_position=target_position,
+            target_rotation=target_rotation,
+        )
+        target = data.ctrl.copy()
+        target[: len(FR3_JOINT_NAMES)] = solution.joint_positions
+        self.controller.move_to(target, duration)
+        return solution
+
+    def _held_tile_transform(self) -> HeldTileTransform:
+        data = self.scene.data
+        wrist_rotation = data.site_xmat[self.wrist_site_id].reshape(3, 3).copy()
+        tile_rotation = data.xmat[self.tile_body_id].reshape(3, 3).copy()
+        return HeldTileTransform(
+            position_in_wrist=wrist_rotation.T
+            @ (data.xpos[self.tile_body_id] - data.site_xpos[self.wrist_site_id]),
+            rotation_in_wrist=wrist_rotation.T @ tile_rotation,
+        )
+
+    def _move_tile(
+        self,
+        target_position: np.ndarray,
+        target_rotation: np.ndarray,
+        held_transform: HeldTileTransform,
+        duration: float,
+    ) -> tuple[IKResult, np.ndarray, np.ndarray]:
+        wrist_rotation = target_rotation @ held_transform.rotation_in_wrist.T
+        wrist_position = target_position - wrist_rotation @ held_transform.position_in_wrist
+        solution = self._move_wrist(wrist_position, wrist_rotation, duration)
+        return solution, wrist_position, wrist_rotation
+
+    def _result(
+        self,
+        *,
+        rack_place: PlaceResult,
+        rack_pick: GraspResult | None,
+        failure_stage: str | None,
+        transit_iterations: int = 0,
+        upright_iterations: int = 0,
+        face_up_iterations: int = 0,
+        release_iterations: int = 0,
+    ) -> CycleResult:
+        model = self.scene.model
+        data = self.scene.data
+        final_position = data.xpos[self.tile_body_id].copy()
+        discard_xy_error = float(np.linalg.norm(final_position[:2] - DISCARD_CENTER))
+        expected_height = self.scene.config.tile.height / 2
+        discard_height_error = abs(float(final_position[2] - expected_height))
+        face_up_score = float(data.xmat[self.tile_body_id].reshape(3, 3)[2, 0])
+        released = not tile_has_hand_contact(model, data)
+        accepted = bool(
+            rack_place.success
+            and rack_pick is not None
+            and rack_pick.success
+            and rack_pick.contact_penetration <= 0.003
+            and released
+            and discard_xy_error <= 0.015
+            and discard_height_error <= 0.004
+            and face_up_score >= 0.95
+            and self.maximum_environment_penetration <= 0.001
+        )
+        if failure_stage is None and not accepted:
+            failure_stage = "acceptance"
+        return CycleResult(
+            success=accepted and failure_stage is None,
+            failure_stage=failure_stage,
+            phases=tuple(self.phases),
+            rack_place=rack_place,
+            rack_pick=rack_pick,
+            final_tile_position=final_position,
+            discard_xy_error=discard_xy_error,
+            discard_height_error=discard_height_error,
+            face_up_score=face_up_score,
+            released_from_hand=released,
+            maximum_environment_penetration=self.maximum_environment_penetration,
+            transit_ik_iterations=transit_iterations,
+            upright_transport_ik_iterations=upright_iterations,
+            face_up_ik_iterations=face_up_iterations,
+            release_ik_iterations=release_iterations,
+        )
+
+    def run(self) -> CycleResult:
+        """Execute and validate one complete single-tile task."""
+
+        self._phase("draw_to_rack")
+        place_primitive = TileObservePlace(self.scene, after_step=self._after_step)
+        self.controller = place_primitive.controller
+        rack_place = place_primitive.run()
+        if not rack_place.success:
+            return self._result(
+                rack_place=rack_place,
+                rack_pick=None,
+                failure_stage="draw_to_rack",
+            )
+
+        self._phase("rack_pick")
+        rack_grasp = SingleTileGrasp(self.scene, after_step=self._after_step)
+        self.controller = rack_grasp.controller
+        rack_pick = rack_grasp.run()
+        if not rack_pick.success:
+            return self._result(
+                rack_place=rack_place,
+                rack_pick=rack_pick,
+                failure_stage="rack_pick",
+            )
+
+        self._phase("discard_transit")
+        transit = self._move_wrist(
+            TRANSIT_WRIST_POSITION,
+            GRASP_WRIST_ROTATION,
+            2.5,
+        )
+        held_transform = self._held_tile_transform()
+        upright_rotation = self.scene.data.xmat[self.tile_body_id].reshape(3, 3).copy()
+        upright, _, _ = self._move_tile(
+            DISCARD_HIGH_TILE_POSITION,
+            upright_rotation,
+            held_transform,
+            3.0,
+        )
+
+        self._phase("face_up_rotation")
+        face_up, _, _ = self._move_tile(
+            DISCARD_HIGH_TILE_POSITION,
+            DISCARD_FACE_UP_ROTATION,
+            held_transform,
+            3.0,
+        )
+
+        self._phase("discard_release")
+        release_tile_position = np.array(
+            [DISCARD_CENTER[0], DISCARD_CENTER[1], DISCARD_RELEASE_HEIGHT]
+        )
+        release, release_wrist, release_rotation = self._move_tile(
+            release_tile_position,
+            DISCARD_FACE_UP_ROTATION,
+            held_transform,
+            2.5,
+        )
+
+        open_target = self.scene.data.ctrl.copy()
+        set_named_actuators(
+            self.scene.model,
+            open_target,
+            HAND_ACTUATOR_NAMES[:9],
+            HAND_PREPARE_QPOS[:9],
+        )
+        self.controller.move_to(open_target, 1.2)
+        self.controller.hold(1.5)
+        self._move_wrist(
+            release_wrist + np.array([0.0, 0.0, DISCARD_RETREAT_CLEARANCE]),
+            release_rotation,
+            1.5,
+        )
+        self.controller.hold(0.5)
+
+        self._phase("complete")
+        return self._result(
+            rack_place=rack_place,
+            rack_pick=rack_pick,
+            failure_stage=None,
+            transit_iterations=transit.iterations,
+            upright_iterations=upright.iterations,
+            face_up_iterations=face_up.iterations,
+            release_iterations=release.iterations,
+        )
