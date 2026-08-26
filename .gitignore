@@ -1,0 +1,31 @@
+# ROS 2 / colcon
+build/
+install/
+log/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+
+# IDE / system
+.idea/
+.vscode/
+.DS_Store
+
+# Generated datasets and recordings
+datasets/raw/*
+datasets/processed/*
+!datasets/raw/.gitkeep
+!datasets/processed/.gitkeep
+*.bag
+*.db3
+*.mcap
+
+# Simulation output
+outputs/
+runs/
+checkpoints/

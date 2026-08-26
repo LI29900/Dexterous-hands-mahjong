@@ -1,0 +1,46 @@
+project:
+  name: mahjong_robot
+  demo_version: mvp_b
+  simulation_only: true
+
+robot:
+  arm:
+    manufacturer: franka_robotics
+    model: franka_research_3
+    short_name: fr3
+    degrees_of_freedom: 7
+  hand:
+    manufacturer: sharpa_robotics
+    model: sharpa_wave
+    side: right
+  mounting:
+    provisional_direct_flange_mount: true
+
+mahjong_tile:
+  size_m:
+    length: 0.042
+    width: 0.031
+    height: 0.022
+  mass_kg:
+    nominal: 0.00825
+    minimum: 0.0075
+    maximum: 0.009
+
+scene:
+  fixed_robot_base: true
+  fixed_overhead_camera: true
+  slotted_tile_rack: true
+  use_ground_truth_pose_initially: true
+
+simulation:
+  engine: mujoco
+  randomize:
+    - tile_mass
+    - contact_friction
+    - tile_initial_pose
+    - control_latency
+
+acceptance:
+  single_tile_trials: 100
+  single_tile_success_rate: 0.95
+  full_cycle_success_rate: 0.90
