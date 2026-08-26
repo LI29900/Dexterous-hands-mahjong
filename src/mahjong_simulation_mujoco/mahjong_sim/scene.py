@@ -95,6 +95,13 @@ def _add_environment(spec: mujoco.MjSpec, config: SimulationConfig) -> None:
         xyaxes=[0.66, 0.75, 0.0, -0.36, 0.32, 0.88],
         fovy=50.0,
     )
+    world.add_camera(
+        name="grasp_camera",
+        pos=[0.82, -0.48, 0.34],
+        mode=mujoco.mjtCamLight.mjCAMLIGHT_TARGETBODY,
+        targetbody="draw_tile",
+        fovy=32.0,
+    )
     world.add_light(
         name="key_light",
         pos=[0.2, -0.2, 1.5],

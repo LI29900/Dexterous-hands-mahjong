@@ -9,7 +9,8 @@ import mujoco
 import numpy as np
 from PIL import Image
 
-from mahjong_sim.scene import build_scene
+from mahjong_sim.grasp import SingleTileGrasp
+from mahjong_sim.scene import Scene, build_scene
 
 
 def _model_summary(model: mujoco.MjModel) -> str:
@@ -64,10 +65,9 @@ def launch_viewer() -> int:
     return 0
 
 
-def render_snapshot(output: Path, camera: str, width: int, height: int) -> int:
-    """Render one deterministic RGB snapshot using MuJoCo's offscreen renderer."""
+def save_snapshot(scene: Scene, output: Path, camera: str, width: int, height: int) -> None:
+    """Save the current state of a scene through MuJoCo's offscreen renderer."""
 
-    scene = build_scene()
     renderer = mujoco.Renderer(scene.model, height=height, width=width)
     try:
         renderer.update_scene(scene.data, camera=camera)
@@ -80,7 +80,32 @@ def render_snapshot(output: Path, camera: str, width: int, height: int) -> int:
     print(f"snapshot: {output.resolve()}")
     print(f"camera: {camera}")
     print(f"resolution: {width}x{height}")
+
+
+def render_snapshot(output: Path, camera: str, width: int, height: int) -> int:
+    """Render one deterministic RGB snapshot using MuJoCo's offscreen renderer."""
+
+    save_snapshot(build_scene(), output, camera, width, height)
     return 0
+
+
+def run_grasp_demo(output: Path | None, camera: str, width: int, height: int) -> int:
+    """Execute one contact-aware tile grasp and optionally render the result."""
+
+    scene = build_scene()
+    result = SingleTileGrasp(scene).run()
+    print(f"grasp_success: {result.success}")
+    print(f"bilateral_contact: {result.bilateral_contact}")
+    print(f"tile_start_height_m: {result.tile_start_height:.5f}")
+    print(f"tile_final_height_m: {result.tile_final_height:.5f}")
+    print(f"lift_delta_m: {result.lift_delta:.5f}")
+    print(f"contact_penetration_m: {result.contact_penetration:.5f}")
+    print(f"closure_fraction: {result.closure_fraction:.3f}")
+    print(f"pregrasp_ik_iterations: {result.pregrasp_ik_iterations}")
+    print(f"grasp_ik_iterations: {result.grasp_ik_iterations}")
+    if output is not None:
+        save_snapshot(scene, output, camera, width, height)
+    return 0 if result.success else 1
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -96,6 +121,13 @@ def build_parser() -> argparse.ArgumentParser:
     render.add_argument("--camera", default="overview_camera")
     render.add_argument("--width", type=int, default=1280)
     render.add_argument("--height", type=int, default=720)
+
+    grasp = subparsers.add_parser("grasp", help="run the single-tile grasp primitive")
+    grasp.add_argument("--output", type=Path, default=Path("outputs/grasp.png"))
+    grasp.add_argument("--no-render", action="store_true")
+    grasp.add_argument("--camera", default="grasp_camera")
+    grasp.add_argument("--width", type=int, default=1280)
+    grasp.add_argument("--height", type=int, default=720)
     return parser
 
 
@@ -111,6 +143,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.width <= 0 or args.height <= 0:
             raise SystemExit("--width and --height must be positive")
         return render_snapshot(args.output, args.camera, args.width, args.height)
+    if args.command == "grasp":
+        if args.width <= 0 or args.height <= 0:
+            raise SystemExit("--width and --height must be positive")
+        output = None if args.no_render else args.output
+        return run_grasp_demo(output, args.camera, args.width, args.height)
     raise AssertionError(f"Unhandled command: {args.command}")
 
 

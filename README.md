@@ -37,3 +37,9 @@ python3 -m venv .venv
 ```bash
 make snapshot
 ```
+
+运行拇指—食指单牌捏取与抬升：
+
+```bash
+make grasp
+```
