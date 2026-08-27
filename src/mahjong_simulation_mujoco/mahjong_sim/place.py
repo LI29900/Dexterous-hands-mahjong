@@ -178,11 +178,14 @@ class TileObservePlace:
         )
         self.controller.move_to(open_target, 1.2)
         self.controller.hold(1.0)
-        released = not tile_has_hand_contact(model, data)
 
         self._move_wrist(preplace_wrist, 1.5)
         self.controller.hold(0.5)
 
+        # Evaluate release after the hand has cleared the rack. With control
+        # latency, a harmless fingertip touch can remain at the end of opening
+        # even though the tile is correctly placed and separates on retreat.
+        released = not tile_has_hand_contact(model, data)
         final_position = data.xpos[self.tile_body_id].copy()
         rack_xy_error = float(np.linalg.norm(final_position[:2] - RACK_SLOT_CENTER))
         expected_height = RACK_BASE_TOP + self.scene.config.tile.length / 2

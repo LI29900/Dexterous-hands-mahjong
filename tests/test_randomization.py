@@ -183,6 +183,7 @@ def test_randomized_visual_grasp_covers_combined_boundary() -> None:
         (20260827, 24),
         (20260827, 34),
         (20260828, 0),
+        (20260829, 4),
     ],
 )
 def test_randomized_full_cycle_recovers_known_boundary_cases(
