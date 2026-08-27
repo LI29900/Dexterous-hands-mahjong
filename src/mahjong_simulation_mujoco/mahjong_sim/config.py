@@ -43,18 +43,44 @@ class TileConfig:
 
 
 @dataclass(frozen=True)
+class TileColorThreshold:
+    """Calibratable warm-ivory RGB limits for extracting a tile body."""
+
+    minimum_rgb: tuple[float, float, float]
+    minimum_red_green_ratio: float
+    minimum_green_blue_ratio: float
+    minimum_red_blue_difference: float
+    minimum_component_area: int
+    maximum_depth_deviation: float
+
+    def validate(self) -> None:
+        if len(self.minimum_rgb) != 3 or any(not 0 <= value <= 255 for value in self.minimum_rgb):
+            raise ValueError("minimum_rgb must contain three values in [0, 255]")
+        if self.minimum_red_green_ratio <= 0 or self.minimum_green_blue_ratio <= 0:
+            raise ValueError("RGB ratios must be positive")
+        if self.minimum_red_blue_difference < 0:
+            raise ValueError("minimum_red_blue_difference cannot be negative")
+        if self.minimum_component_area <= 0:
+            raise ValueError("minimum_component_area must be positive")
+        if self.maximum_depth_deviation <= 0:
+            raise ValueError("maximum_depth_deviation must be positive")
+
+
+@dataclass(frozen=True)
 class PerceptionConfig:
-    """Fixed virtual-camera configuration."""
+    """Fixed virtual-camera and RGB detector configuration."""
 
     camera_name: str
     image_width: int
     image_height: int
+    tile_color_threshold: TileColorThreshold
 
     def validate(self) -> None:
         if not self.camera_name:
             raise ValueError("Perception camera_name cannot be empty")
         if self.image_width <= 0 or self.image_height <= 0:
             raise ValueError("Perception image dimensions must be positive")
+        self.tile_color_threshold.validate()
 
 
 @dataclass(frozen=True)
@@ -87,6 +113,7 @@ def load_config(path: Path = CONFIG_PATH) -> SimulationConfig:
     robot = _required(raw, "robot", path)
     tile_raw = _required(raw, "mahjong_tile", path)
     perception_raw = _required(raw, "perception", path)
+    tile_color_raw = _required(perception_raw, "tile_color_threshold", path)
     size = _required(tile_raw, "size_m", path)
     mass = _required(tile_raw, "mass_kg", path)
 
@@ -100,10 +127,24 @@ def load_config(path: Path = CONFIG_PATH) -> SimulationConfig:
         face_class=str(_required(tile_raw, "face_class", path)),
     )
     tile.validate()
+    minimum_rgb_raw = _required(tile_color_raw, "minimum_rgb", path)
+    if not isinstance(minimum_rgb_raw, list) or len(minimum_rgb_raw) != 3:
+        raise ValueError(f"tile_color_threshold.minimum_rgb must have three values in {path}")
+    tile_color_threshold = TileColorThreshold(
+        minimum_rgb=tuple(float(value) for value in minimum_rgb_raw),
+        minimum_red_green_ratio=float(_required(tile_color_raw, "minimum_red_green_ratio", path)),
+        minimum_green_blue_ratio=float(_required(tile_color_raw, "minimum_green_blue_ratio", path)),
+        minimum_red_blue_difference=float(
+            _required(tile_color_raw, "minimum_red_blue_difference", path)
+        ),
+        minimum_component_area=int(_required(tile_color_raw, "minimum_component_area", path)),
+        maximum_depth_deviation=float(_required(tile_color_raw, "maximum_depth_deviation", path)),
+    )
     perception = PerceptionConfig(
         camera_name=str(_required(perception_raw, "camera_name", path)),
         image_width=int(_required(perception_raw, "image_width", path)),
         image_height=int(_required(perception_raw, "image_height", path)),
+        tile_color_threshold=tile_color_threshold,
     )
     perception.validate()
 

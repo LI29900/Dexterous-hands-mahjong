@@ -1,7 +1,9 @@
 import mujoco
 import numpy as np
 import pytest
+from mahjong_sim.config import TileColorThreshold
 from mahjong_sim.perception import (
+    RgbdTilePerception,
     VirtualTilePerception,
     fit_minimum_area_rectangle,
     render_debug_overlay,
@@ -9,6 +11,24 @@ from mahjong_sim.perception import (
 from mahjong_sim.place import TileObservePlace
 from mahjong_sim.scene import build_scene
 from mahjong_sim.tile_faces import CIRCLE_TILE_CLASSES, CIRCLE_TILE_FACES
+
+
+def _render_tile_truth_mask(scene) -> np.ndarray:
+    renderer = mujoco.Renderer(scene.model, height=480, width=640)
+    try:
+        renderer.enable_segmentation_rendering()
+        renderer.update_scene(scene.data, camera="inspection_camera")
+        segmentation = renderer.render().copy()
+    finally:
+        renderer.close()
+    tile_geom_id = mujoco.mj_name2id(
+        scene.model,
+        mujoco.mjtObj.mjOBJ_GEOM,
+        "draw_tile_collision",
+    )
+    return (segmentation[:, :, 0] == tile_geom_id) & (
+        segmentation[:, :, 1] == int(mujoco.mjtObj.mjOBJ_GEOM)
+    )
 
 
 def test_minimum_area_rectangle_recovers_tile_face() -> None:
@@ -49,6 +69,7 @@ def test_virtual_rgbd_observation_classifies_and_estimates_pose(tile_class: str)
         capture = pipeline.observe()
         body_id = mujoco.mj_name2id(scene.model, mujoco.mjtObj.mjOBJ_BODY, "draw_tile")
         diagnostics["capture"] = capture
+        diagnostics["truth_mask"] = _render_tile_truth_mask(scene)
         diagnostics["truth_position"] = scene.data.xpos[body_id].copy()
         diagnostics["truth_rotation"] = scene.data.xmat[body_id].reshape(3, 3).copy()
 
@@ -57,19 +78,78 @@ def test_virtual_rgbd_observation_classifies_and_estimates_pose(tile_class: str)
     observation = capture.observation
     truth_position = diagnostics["truth_position"]
     truth_rotation = diagnostics["truth_rotation"]
+    detected_mask = pipeline.detect_tile_mask(capture.frame)
+    generic_pipeline = RgbdTilePerception(
+        width=640,
+        height=480,
+        tile_length=scene.config.tile.length,
+        tile_width=scene.config.tile.width,
+        tile_height=scene.config.tile.height,
+        tile_color_threshold=scene.config.perception.tile_color_threshold,
+    )
+    generic_observation = generic_pipeline.analyze_frame(capture.frame).observation
+    truth_mask = diagnostics["truth_mask"]
+    mask_intersection = int(np.count_nonzero(detected_mask & truth_mask))
+    mask_union = int(np.count_nonzero(detected_mask | truth_mask))
     rotation_delta = observation.rotation.T @ truth_rotation
     angle_error = np.arccos(np.clip((np.trace(rotation_delta) - 1) / 2, -1.0, 1.0))
 
     assert place_result.success
     assert observation.success
     assert observation.tile_class == tile_class
+    assert generic_observation.tile_class == tile_class
+    assert generic_observation.position == pytest.approx(observation.position)
     assert observation.circle_count == len(CIRCLE_TILE_FACES[tile_class].pips)
     assert observation.tile_mask_pixels > 5_000
-    assert observation.confidence > 0.95
+    assert observation.confidence > 0.80
+    assert not hasattr(capture.frame, "segmentation")
+    assert mask_intersection / mask_union > 0.94
     assert observation.geometry_rms < 0.0005
     assert observation.position == pytest.approx(truth_position, abs=0.001)
     assert np.rad2deg(angle_error) < 1.0
     assert render_debug_overlay(capture).shape == (480, 640, 3)
+
+
+def test_tile_color_threshold_rejects_invalid_calibration() -> None:
+    with pytest.raises(ValueError, match="minimum_component_area"):
+        TileColorThreshold(
+            minimum_rgb=(90, 75, 45),
+            minimum_red_green_ratio=1.01,
+            minimum_green_blue_ratio=1.04,
+            minimum_red_blue_difference=22,
+            minimum_component_area=0,
+            maximum_depth_deviation=0.02,
+        ).validate()
+
+
+@pytest.mark.parametrize("light_scale", [0.6, 1.25])
+def test_rgb_detector_tolerates_lighting_variation(light_scale: float) -> None:
+    scene = build_scene()
+    scene.model.light_diffuse[:] *= light_scale
+    scene.model.light_ambient[:] *= light_scale
+    scene.model.vis.headlight.diffuse[:] *= light_scale
+    scene.model.vis.headlight.ambient[:] *= light_scale
+    pipeline = VirtualTilePerception(scene)
+    captures = []
+    truth_positions = []
+
+    def observe() -> None:
+        captures.append(pipeline.observe())
+        body_id = mujoco.mj_name2id(scene.model, mujoco.mjtObj.mjOBJ_BODY, "draw_tile")
+        truth_positions.append(scene.data.xpos[body_id].copy())
+
+    place_result = TileObservePlace(
+        scene,
+        on_observation=observe,
+    ).run()
+    observation = captures[0].observation
+
+    assert place_result.success
+    assert observation.success
+    assert observation.tile_class == "three_dots"
+    assert observation.circle_count == 3
+    assert observation.geometry_rms < 0.0008
+    assert observation.position == pytest.approx(truth_positions[0], abs=0.001)
 
 
 @pytest.mark.parametrize("yaw_degrees", [-5.0, 5.0])

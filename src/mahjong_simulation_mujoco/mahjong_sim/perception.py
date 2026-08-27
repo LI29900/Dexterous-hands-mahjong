@@ -1,4 +1,4 @@
-"""Virtual RGB-D tile classification and marker-free pose estimation."""
+"""RGB-D tile detection, classification, and marker-free pose estimation."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -7,17 +7,17 @@ import mujoco
 import numpy as np
 from PIL import Image, ImageDraw
 
+from mahjong_sim.config import TileColorThreshold
 from mahjong_sim.scene import Scene
 from mahjong_sim.tile_faces import CIRCLE_COUNT_TO_CLASS
 
 
 @dataclass(frozen=True)
 class CameraFrame:
-    """Synchronized RGB, metric depth, segmentation, and calibration data."""
+    """Synchronized RGB, metric depth, and calibration data."""
 
     rgb: np.ndarray
     depth: np.ndarray
-    segmentation: np.ndarray
     camera_name: str
     camera_position: np.ndarray
     camera_rotation: np.ndarray
@@ -43,9 +43,10 @@ class TileObservation:
 
 @dataclass(frozen=True)
 class PerceptionCapture:
-    """One raw virtual-camera frame and its interpreted observation."""
+    """One raw camera frame, its RGB tile mask, and interpreted observation."""
 
     frame: CameraFrame
+    tile_mask: np.ndarray
     observation: TileObservation
 
 
@@ -217,63 +218,72 @@ def _connected_components(mask: np.ndarray, minimum_area: int) -> list[np.ndarra
     return components
 
 
-class VirtualTilePerception:
-    """Classify a normal tile face and estimate pose from its RGB-D geometry."""
+class RgbdTilePerception:
+    """Simulator-independent tile classifier and 6D pose estimator."""
 
     def __init__(
         self,
-        scene: Scene,
         *,
-        camera_name: str | None = None,
-        width: int | None = None,
-        height: int | None = None,
+        width: int,
+        height: int,
+        tile_length: float,
+        tile_width: float,
+        tile_height: float,
+        tile_color_threshold: TileColorThreshold,
     ) -> None:
-        camera_name = camera_name or scene.config.perception.camera_name
-        width = scene.config.perception.image_width if width is None else width
-        height = scene.config.perception.image_height if height is None else height
         if width <= 0 or height <= 0:
             raise ValueError("width and height must be positive")
-        self.scene = scene
-        self.camera_name = camera_name
+        if min(tile_length, tile_width, tile_height) <= 0:
+            raise ValueError("tile dimensions must be positive")
         self.width = width
         self.height = height
-        self.camera_id = mujoco.mj_name2id(scene.model, mujoco.mjtObj.mjOBJ_CAMERA, camera_name)
-        if self.camera_id < 0:
-            raise KeyError(f"Camera not found: {camera_name}")
-        self.tile_geom_id = mujoco.mj_name2id(
-            scene.model, mujoco.mjtObj.mjOBJ_GEOM, "draw_tile_collision"
-        )
+        self.tile_length = tile_length
+        self.tile_width = tile_width
+        self.tile_height = tile_height
+        self.tile_color_threshold = tile_color_threshold
+        self.tile_color_threshold.validate()
 
-    def capture_frame(self) -> CameraFrame:
-        """Render synchronized RGB, metric depth, and object segmentation."""
+    def detect_tile_mask(self, frame: CameraFrame) -> np.ndarray:
+        """Extract the largest warm-ivory RGB component as the visible tile body."""
 
-        model = self.scene.model
-        data = self.scene.data
-        renderer = mujoco.Renderer(model, height=self.height, width=self.width)
-        try:
-            renderer.update_scene(data, camera=self.camera_name)
-            rgb = renderer.render().copy()
-            renderer.enable_depth_rendering()
-            depth = renderer.render().copy()
-            renderer.disable_depth_rendering()
-            renderer.enable_segmentation_rendering()
-            segmentation = renderer.render().copy()
-        finally:
-            renderer.close()
-        return CameraFrame(
-            rgb=rgb,
-            depth=depth,
-            segmentation=segmentation,
-            camera_name=self.camera_name,
-            camera_position=data.cam_xpos[self.camera_id].copy(),
-            camera_rotation=data.cam_xmat[self.camera_id].reshape(3, 3).copy(),
-            vertical_fov_degrees=float(model.cam_fovy[self.camera_id]),
+        threshold = self.tile_color_threshold
+        rgb = frame.rgb.astype(float)
+        red, green, blue = np.moveaxis(rgb, 2, 0)
+        candidate_mask = (
+            (red >= threshold.minimum_rgb[0])
+            & (green >= threshold.minimum_rgb[1])
+            & (blue >= threshold.minimum_rgb[2])
+            & (red >= green * threshold.minimum_red_green_ratio)
+            & (green >= blue * threshold.minimum_green_blue_ratio)
+            & ((red - blue) >= threshold.minimum_red_blue_difference)
+            & np.isfinite(frame.depth)
+            & (frame.depth > 0)
         )
-
-    def _tile_mask(self, frame: CameraFrame) -> np.ndarray:
-        return (frame.segmentation[:, :, 0] == self.tile_geom_id) & (
-            frame.segmentation[:, :, 1] == int(mujoco.mjtObj.mjOBJ_GEOM)
+        components = _connected_components(
+            candidate_mask,
+            minimum_area=threshold.minimum_component_area,
         )
+        tile_mask = np.zeros(candidate_mask.shape, dtype=bool)
+        if components:
+            largest = max(components, key=len)
+            component_depth = frame.depth[largest[:, 0], largest[:, 1]]
+            median_depth = float(np.median(component_depth))
+            depth_inliers = largest[
+                np.abs(component_depth - median_depth) <= threshold.maximum_depth_deviation
+            ]
+            depth_mask = np.zeros(candidate_mask.shape, dtype=bool)
+            depth_mask[depth_inliers[:, 0], depth_inliers[:, 1]] = True
+            depth_components = _connected_components(
+                depth_mask,
+                minimum_area=threshold.minimum_component_area,
+            )
+            if depth_components:
+                largest_depth_component = max(depth_components, key=len)
+                tile_mask[
+                    largest_depth_component[:, 0],
+                    largest_depth_component[:, 1],
+                ] = True
+        return tile_mask
 
     def _circle_components(
         self,
@@ -283,13 +293,18 @@ class VirtualTilePerception:
         if tile_bbox is None:
             return []
         x_min, y_min, x_max, y_max = tile_bbox
+        box_width = x_max - x_min + 1
+        box_height = y_max - y_min + 1
+        horizontal_margin = max(8.0, 0.12 * box_width)
+        vertical_margin = max(8.0, 0.08 * box_height)
         region = np.zeros((self.height, self.width), dtype=bool)
         region[y_min : y_max + 1, x_min : x_max + 1] = True
 
         rgb = frame.rgb.astype(float)
         maximum = rgb.max(axis=2)
         minimum = rgb.min(axis=2)
-        color_mask = region & (maximum > 50) & ((maximum - minimum) > 40)
+        chroma = maximum - minimum
+        color_mask = region & (maximum > 35) & (chroma > 25) & (chroma > 0.20 * maximum)
         candidates = _connected_components(color_mask, minimum_area=40)
         filtered: list[np.ndarray] = []
         for component in candidates:
@@ -302,8 +317,8 @@ class VirtualTilePerception:
             if (
                 len(component) <= 2_000
                 and 0.55 <= aspect_ratio <= 1.8
-                and x_min + 18 <= centroid_x <= x_max - 18
-                and y_min + 12 <= centroid_y <= y_max - 12
+                and x_min + horizontal_margin <= centroid_x <= x_max - horizontal_margin
+                and y_min + vertical_margin <= centroid_y <= y_max - vertical_margin
             ):
                 filtered.append(component)
         return filtered
@@ -321,11 +336,18 @@ class VirtualTilePerception:
         )
         return frame.camera_position + camera_points @ frame.camera_rotation.T
 
-    def observe(self) -> PerceptionCapture:
-        """Classify the visible tile and estimate its world-frame 6D pose."""
+    def analyze_frame(self, frame: CameraFrame) -> PerceptionCapture:
+        """Detect and interpret one calibrated RGB-D frame."""
 
-        frame = self.capture_frame()
-        tile_mask = self._tile_mask(frame)
+        if frame.rgb.shape != (self.height, self.width, 3):
+            raise ValueError(
+                f"RGB frame shape must be {(self.height, self.width, 3)}, got {frame.rgb.shape}"
+            )
+        if frame.depth.shape != (self.height, self.width):
+            raise ValueError(
+                f"Depth frame shape must be {(self.height, self.width)}, got {frame.depth.shape}"
+            )
+        tile_mask = self.detect_tile_mask(frame)
         y_positions, x_positions = np.nonzero(tile_mask)
         tile_pixels = int(tile_mask.sum())
         bbox = None
@@ -353,9 +375,9 @@ class VirtualTilePerception:
             position, rotation, geometry_rms = estimate_box_pose(
                 face_points,
                 camera_position=frame.camera_position,
-                tile_length=self.scene.config.tile.length,
-                tile_width=self.scene.config.tile.width,
-                tile_height=self.scene.config.tile.height,
+                tile_length=self.tile_length,
+                tile_width=self.tile_width,
+                tile_height=self.tile_height,
             )
 
         success = bool(
@@ -380,7 +402,67 @@ class VirtualTilePerception:
             circle_centroids_xy=circle_centroids,
             circle_areas=circle_areas,
         )
-        return PerceptionCapture(frame=frame, observation=observation)
+        return PerceptionCapture(frame=frame, tile_mask=tile_mask, observation=observation)
+
+
+class VirtualTilePerception(RgbdTilePerception):
+    """MuJoCo RGB-D frame source connected to the generic perception pipeline."""
+
+    def __init__(
+        self,
+        scene: Scene,
+        *,
+        camera_name: str | None = None,
+        width: int | None = None,
+        height: int | None = None,
+        tile_color_threshold: TileColorThreshold | None = None,
+    ) -> None:
+        camera_name = camera_name or scene.config.perception.camera_name
+        width = scene.config.perception.image_width if width is None else width
+        height = scene.config.perception.image_height if height is None else height
+        super().__init__(
+            width=width,
+            height=height,
+            tile_length=scene.config.tile.length,
+            tile_width=scene.config.tile.width,
+            tile_height=scene.config.tile.height,
+            tile_color_threshold=(
+                tile_color_threshold or scene.config.perception.tile_color_threshold
+            ),
+        )
+        self.scene = scene
+        self.camera_name = camera_name
+        self.camera_id = mujoco.mj_name2id(scene.model, mujoco.mjtObj.mjOBJ_CAMERA, camera_name)
+        if self.camera_id < 0:
+            raise KeyError(f"Camera not found: {camera_name}")
+
+    def capture_frame(self) -> CameraFrame:
+        """Render synchronized RGB and metric depth without simulator labels."""
+
+        model = self.scene.model
+        data = self.scene.data
+        renderer = mujoco.Renderer(model, height=self.height, width=self.width)
+        try:
+            renderer.update_scene(data, camera=self.camera_name)
+            rgb = renderer.render().copy()
+            renderer.enable_depth_rendering()
+            depth = renderer.render().copy()
+            renderer.disable_depth_rendering()
+        finally:
+            renderer.close()
+        return CameraFrame(
+            rgb=rgb,
+            depth=depth,
+            camera_name=self.camera_name,
+            camera_position=data.cam_xpos[self.camera_id].copy(),
+            camera_rotation=data.cam_xmat[self.camera_id].reshape(3, 3).copy(),
+            vertical_fov_degrees=float(model.cam_fovy[self.camera_id]),
+        )
+
+    def observe(self) -> PerceptionCapture:
+        """Capture, classify, and estimate the visible tile's world-frame pose."""
+
+        return self.analyze_frame(self.capture_frame())
 
 
 def _project_world_point(frame: CameraFrame, point: np.ndarray) -> tuple[float, float]:
@@ -396,7 +478,14 @@ def render_debug_overlay(capture: PerceptionCapture) -> np.ndarray:
     """Draw the tile ROI, circle detections, and marker-free pose axes."""
 
     observation = capture.observation
-    image = Image.fromarray(capture.frame.rgb.copy())
+    annotated_rgb = capture.frame.rgb.copy()
+    mask = capture.tile_mask
+    interior = np.zeros(mask.shape, dtype=bool)
+    interior[1:-1, 1:-1] = (
+        mask[1:-1, 1:-1] & mask[:-2, 1:-1] & mask[2:, 1:-1] & mask[1:-1, :-2] & mask[1:-1, 2:]
+    )
+    annotated_rgb[mask & ~interior] = (255, 0, 255)
+    image = Image.fromarray(annotated_rgb)
     draw = ImageDraw.Draw(image)
     if observation.tile_bbox_xyxy is not None:
         draw.rectangle(observation.tile_bbox_xyxy, outline=(255, 220, 0), width=2)

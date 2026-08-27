@@ -233,8 +233,10 @@ def _print_cycle_result(result: CycleResult) -> None:
 
 def _print_observation(observation: TileObservation) -> None:
     print(f"perception_success: {observation.success}")
+    print("tile_detector: rgb_color_component")
     print(f"tile_class: {observation.tile_class}")
     print(f"circle_count: {observation.circle_count}")
+    print(f"tile_mask_pixels: {observation.tile_mask_pixels}")
     print(f"perception_confidence: {observation.confidence:.5f}")
     print(f"geometry_rms_m: {observation.geometry_rms:.6f}")
     if observation.position is not None:

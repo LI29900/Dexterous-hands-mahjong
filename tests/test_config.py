@@ -31,6 +31,9 @@ def test_virtual_perception_configuration() -> None:
     assert perception.camera_name == "inspection_camera"
     assert perception.image_width == 640
     assert perception.image_height == 480
+    assert perception.tile_color_threshold.minimum_rgb == pytest.approx((65, 55, 40))
+    assert perception.tile_color_threshold.minimum_component_area == 1_000
+    assert perception.tile_color_threshold.maximum_depth_deviation == pytest.approx(0.02)
 
 
 def test_unknown_configured_tile_face_is_rejected() -> None:

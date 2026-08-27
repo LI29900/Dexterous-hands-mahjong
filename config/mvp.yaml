@@ -37,6 +37,13 @@ perception:
   camera_name: inspection_camera
   image_width: 640
   image_height: 480
+  tile_color_threshold:
+    minimum_rgb: [65, 55, 40]
+    minimum_red_green_ratio: 1.01
+    minimum_green_blue_ratio: 1.04
+    minimum_red_blue_difference: 12
+    minimum_component_area: 1000
+    maximum_depth_deviation: 0.02
 
 simulation:
   engine: mujoco
