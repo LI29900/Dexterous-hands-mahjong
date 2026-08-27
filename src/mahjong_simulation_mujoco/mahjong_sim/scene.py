@@ -15,16 +15,21 @@ RACK_SLOT_CENTER = np.array([0.42, -0.26], dtype=float)
 RACK_BASE_TOP = 0.018
 RACK_RAIL_TOP = 0.022
 DISCARD_CENTER = np.array([0.65, 0.18], dtype=float)
-TILE_FACE_MARKERS_YZ = np.array(
+TILE_FACE_CIRCLES_YZ = np.array(
     [
-        [-0.009, 0.013],
-        [0.008, 0.008],
-        [-0.002, -0.012],
+        [-0.0085, 0.012],
+        [0.0, 0.0],
+        [0.0085, -0.012],
     ],
     dtype=float,
 )
-TILE_FACE_MARKER_SITE_OFFSET = 0.0002
-TILE_FACE_MARKER_HALF_THICKNESS = 0.00025
+TILE_FACE_CIRCLE_COLORS = (
+    (0.02, 0.48, 0.19, 1.0),
+    (0.72, 0.04, 0.04, 1.0),
+    (0.04, 0.20, 0.68, 1.0),
+)
+TILE_FACE_RING_RADIUS = 0.0042
+TILE_FACE_HOLE_RADIUS = 0.0024
 
 
 @dataclass(frozen=True)
@@ -107,19 +112,26 @@ def _add_environment(spec: mujoco.MjSpec, config: SimulationConfig) -> None:
         size=[0.003],
         rgba=[1.0, 0.1, 0.1, 0.8],
     )
-    # Three visual-only pips make the +X face observable and verify face-up discard.
-    for index, (y_position, z_position) in enumerate(TILE_FACE_MARKERS_YZ):
+    # A conventional three-circle face: coin rings on a diagonal. These sites
+    # are visual-only and do not change the tile mass or collision geometry.
+    for index, ((y_position, z_position), color) in enumerate(
+        zip(TILE_FACE_CIRCLES_YZ, TILE_FACE_CIRCLE_COLORS, strict=True)
+    ):
         tile.add_site(
-            name=f"draw_tile_face_pip_{index}",
+            name=f"draw_tile_face_ring_{index}",
             type=mujoco.mjtGeom.mjGEOM_CYLINDER,
-            pos=[
-                config.tile.height / 2 + TILE_FACE_MARKER_SITE_OFFSET,
-                y_position,
-                z_position,
-            ],
+            pos=[config.tile.height / 2 + 0.00015, y_position, z_position],
             quat=[0.70710678, 0.0, 0.70710678, 0.0],
-            size=[0.0028, TILE_FACE_MARKER_HALF_THICKNESS, 0.0],
-            rgba=[0.75, 0.03, 0.03, 1.0],
+            size=[TILE_FACE_RING_RADIUS, 0.00015, 0.0],
+            rgba=color,
+        )
+        tile.add_site(
+            name=f"draw_tile_face_hole_{index}",
+            type=mujoco.mjtGeom.mjGEOM_CYLINDER,
+            pos=[config.tile.height / 2 + 0.00035, y_position, z_position],
+            quat=[0.70710678, 0.0, 0.70710678, 0.0],
+            size=[TILE_FACE_HOLE_RADIUS, 0.0001, 0.0],
+            rgba=[0.94, 0.89, 0.72, 1.0],
         )
 
     world.add_camera(

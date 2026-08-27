@@ -1,19 +1,13 @@
-"""Virtual RGB-D tile classification and pose estimation."""
+"""Virtual RGB-D tile classification and marker-free pose estimation."""
 
 from dataclasses import dataclass
-from itertools import permutations
 from pathlib import Path
 
 import mujoco
 import numpy as np
 from PIL import Image, ImageDraw
 
-from mahjong_sim.scene import (
-    TILE_FACE_MARKER_HALF_THICKNESS,
-    TILE_FACE_MARKER_SITE_OFFSET,
-    TILE_FACE_MARKERS_YZ,
-    Scene,
-)
+from mahjong_sim.scene import Scene
 
 
 @dataclass(frozen=True)
@@ -35,15 +29,15 @@ class TileObservation:
 
     success: bool
     tile_class: str
-    marker_count: int
+    circle_count: int
     position: np.ndarray | None
     rotation: np.ndarray | None
-    registration_rms: float
+    geometry_rms: float
     confidence: float
     tile_mask_pixels: int
     tile_bbox_xyxy: tuple[int, int, int, int] | None
-    marker_centroids_xy: np.ndarray
-    marker_areas: tuple[int, ...]
+    circle_centroids_xy: np.ndarray
+    circle_areas: tuple[int, ...]
 
 
 @dataclass(frozen=True)
@@ -54,31 +48,143 @@ class PerceptionCapture:
     observation: TileObservation
 
 
-def estimate_rigid_transform(
-    source_points: np.ndarray,
-    target_points: np.ndarray,
+@dataclass(frozen=True)
+class MinimumAreaRectangle:
+    """Two-dimensional oriented rectangle fit."""
+
+    center: np.ndarray
+    long_axis: np.ndarray
+    width_axis: np.ndarray
+    length: float
+    width: float
+
+
+def _convex_hull(points: np.ndarray) -> np.ndarray:
+    unique_points = sorted(map(tuple, np.unique(np.asarray(points, dtype=float), axis=0)))
+    if len(unique_points) < 3:
+        raise ValueError("At least three unique points are required for a convex hull")
+
+    def cross(
+        origin: tuple[float, float],
+        first: tuple[float, float],
+        second: tuple[float, float],
+    ) -> float:
+        return (first[0] - origin[0]) * (second[1] - origin[1]) - (first[1] - origin[1]) * (
+            second[0] - origin[0]
+        )
+
+    lower: list[tuple[float, float]] = []
+    for point in unique_points:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], point) <= 0:
+            lower.pop()
+        lower.append(point)
+    upper: list[tuple[float, float]] = []
+    for point in reversed(unique_points):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], point) <= 0:
+            upper.pop()
+        upper.append(point)
+    return np.asarray(lower[:-1] + upper[:-1])
+
+
+def fit_minimum_area_rectangle(points: np.ndarray) -> MinimumAreaRectangle:
+    """Fit a minimum-area rectangle to two-dimensional boundary samples."""
+
+    points = np.asarray(points, dtype=float)
+    if points.ndim != 2 or points.shape[1] != 2:
+        raise ValueError("points must have shape (N, 2)")
+    hull = _convex_hull(points)
+    best: tuple[float, np.ndarray, np.ndarray, float, float, float, float] | None = None
+    for index in range(len(hull)):
+        edge = hull[(index + 1) % len(hull)] - hull[index]
+        edge_norm = float(np.linalg.norm(edge))
+        if edge_norm <= 1e-12:
+            continue
+        first_axis = edge / edge_norm
+        second_axis = np.array([-first_axis[1], first_axis[0]])
+        first_projection = hull @ first_axis
+        second_projection = hull @ second_axis
+        first_extent = float(first_projection.max() - first_projection.min())
+        second_extent = float(second_projection.max() - second_projection.min())
+        candidate = (
+            first_extent * second_extent,
+            first_axis,
+            second_axis,
+            first_extent,
+            second_extent,
+            float((first_projection.min() + first_projection.max()) / 2),
+            float((second_projection.min() + second_projection.max()) / 2),
+        )
+        if best is None or candidate[0] < best[0]:
+            best = candidate
+    if best is None:
+        raise RuntimeError("No minimum-area rectangle candidate was generated")
+
+    _, first_axis, second_axis, first_extent, second_extent, first_center, second_center = best
+    center = first_center * first_axis + second_center * second_axis
+    if first_extent >= second_extent:
+        return MinimumAreaRectangle(
+            center=center,
+            long_axis=first_axis,
+            width_axis=second_axis,
+            length=first_extent,
+            width=second_extent,
+        )
+    return MinimumAreaRectangle(
+        center=center,
+        long_axis=second_axis,
+        width_axis=first_axis,
+        length=second_extent,
+        width=first_extent,
+    )
+
+
+def estimate_box_pose(
+    face_points_world: np.ndarray,
+    *,
+    camera_position: np.ndarray,
+    tile_length: float,
+    tile_width: float,
+    tile_height: float,
 ) -> tuple[np.ndarray, np.ndarray, float]:
-    """Fit a proper rigid transform from corresponding three-dimensional points."""
+    """Estimate a standing box pose from its visible rectangular face."""
 
-    source = np.asarray(source_points, dtype=float)
-    target = np.asarray(target_points, dtype=float)
-    if source.shape != target.shape or source.ndim != 2 or source.shape[1] != 3:
-        raise ValueError("source_points and target_points must have matching shape (N, 3)")
-    if source.shape[0] < 3:
-        raise ValueError("At least three point correspondences are required")
+    points = np.asarray(face_points_world, dtype=float)
+    if points.ndim != 2 or points.shape[1] != 3 or len(points) < 4:
+        raise ValueError("face_points_world must have shape (N, 3) with N >= 4")
+    origin = points.mean(axis=0)
+    covariance = np.cov(points - origin, rowvar=False)
+    eigenvalues, eigenvectors = np.linalg.eigh(covariance)
+    face_normal = eigenvectors[:, 0]
+    if face_normal @ (camera_position - origin) < 0:
+        face_normal = -face_normal
 
-    source_center = source.mean(axis=0)
-    target_center = target.mean(axis=0)
-    covariance = (source - source_center).T @ (target - target_center)
-    left, _, right_transposed = np.linalg.svd(covariance)
-    rotation = right_transposed.T @ left.T
-    if np.linalg.det(rotation) < 0:
-        right_transposed[-1] *= -1
-        rotation = right_transposed.T @ left.T
-    position = target_center - rotation @ source_center
-    residual = source @ rotation.T + position - target
-    rms = float(np.sqrt(np.mean(np.sum(residual**2, axis=1))))
-    return position, rotation, rms
+    plane_basis = eigenvectors[:, 1:3]
+    plane_points = (points - origin) @ plane_basis
+    rectangle = fit_minimum_area_rectangle(plane_points)
+    long_axis = plane_basis @ rectangle.long_axis
+    if long_axis[2] < 0:
+        long_axis = -long_axis
+    width_axis = np.cross(long_axis, face_normal)
+    width_axis /= np.linalg.norm(width_axis)
+    face_normal = np.cross(width_axis, long_axis)
+    face_normal /= np.linalg.norm(face_normal)
+    rotation = np.column_stack((face_normal, width_axis, long_axis))
+
+    face_center = origin + plane_basis @ rectangle.center
+    position = face_center - face_normal * tile_height / 2
+    plane_residual = (points - origin) @ face_normal
+    geometry_rms = float(
+        np.sqrt(
+            np.mean(
+                [
+                    (rectangle.length - tile_length) ** 2,
+                    (rectangle.width - tile_width) ** 2,
+                    float(np.mean(plane_residual**2)),
+                ]
+            )
+        )
+    )
+    return position, rotation, geometry_rms
 
 
 def _connected_components(mask: np.ndarray, minimum_area: int) -> list[np.ndarray]:
@@ -111,7 +217,7 @@ def _connected_components(mask: np.ndarray, minimum_area: int) -> list[np.ndarra
 
 
 class VirtualTilePerception:
-    """Estimate a marked tile pose from MuJoCo-rendered RGB-D data."""
+    """Classify a normal tile face and estimate pose from its RGB-D geometry."""
 
     def __init__(
         self,
@@ -168,77 +274,51 @@ class VirtualTilePerception:
             frame.segmentation[:, :, 1] == int(mujoco.mjtObj.mjOBJ_GEOM)
         )
 
-    def _marker_components(
+    def _circle_components(
         self,
         frame: CameraFrame,
-        tile_mask: np.ndarray,
+        tile_bbox: tuple[int, int, int, int] | None,
     ) -> list[np.ndarray]:
-        y_positions, x_positions = np.nonzero(tile_mask)
-        if not len(x_positions):
+        if tile_bbox is None:
             return []
-        x_min = max(0, int(x_positions.min()) - 15)
-        y_min = max(0, int(y_positions.min()) - 15)
-        x_max = min(self.width - 1, int(x_positions.max()) + 15)
-        y_max = min(self.height - 1, int(y_positions.max()) + 15)
-        region = np.zeros(tile_mask.shape, dtype=bool)
+        x_min, y_min, x_max, y_max = tile_bbox
+        region = np.zeros((self.height, self.width), dtype=bool)
         region[y_min : y_max + 1, x_min : x_max + 1] = True
 
-        red = frame.rgb[:, :, 0].astype(float)
-        green = frame.rgb[:, :, 1].astype(float)
-        blue = frame.rgb[:, :, 2].astype(float)
-        marker_mask = region & (red > 50) & (red > 2 * green) & (red > 2 * blue)
-        return [
-            component
-            for component in _connected_components(marker_mask, minimum_area=20)
-            if len(component) <= 2_000
-        ]
-
-    def _unproject_markers(
-        self,
-        frame: CameraFrame,
-        components: list[np.ndarray],
-    ) -> np.ndarray:
-        focal_length = self.height / (2 * np.tan(np.deg2rad(frame.vertical_fov_degrees) / 2))
-        world_points: list[np.ndarray] = []
-        for component in components:
+        rgb = frame.rgb.astype(float)
+        maximum = rgb.max(axis=2)
+        minimum = rgb.min(axis=2)
+        color_mask = region & (maximum > 50) & ((maximum - minimum) > 40)
+        candidates = _connected_components(color_mask, minimum_area=40)
+        filtered: list[np.ndarray] = []
+        for component in candidates:
+            component_y = component[:, 0]
+            component_x = component[:, 1]
+            component_width = int(component_x.max() - component_x.min() + 1)
+            component_height = int(component_y.max() - component_y.min() + 1)
             centroid_y, centroid_x = component.mean(axis=0)
-            depth = float(np.median(frame.depth[component[:, 0], component[:, 1]]))
-            camera_point = np.array(
-                [
-                    (centroid_x + 0.5 - self.width / 2) * depth / focal_length,
-                    -(centroid_y + 0.5 - self.height / 2) * depth / focal_length,
-                    -depth,
-                ]
-            )
-            world_points.append(frame.camera_position + frame.camera_rotation @ camera_point)
-        return np.asarray(world_points)
+            aspect_ratio = component_width / component_height
+            if (
+                len(component) <= 2_000
+                and 0.55 <= aspect_ratio <= 1.8
+                and x_min + 18 <= centroid_x <= x_max - 18
+                and y_min + 12 <= centroid_y <= y_max - 12
+            ):
+                filtered.append(component)
+        return filtered
 
-    def _estimate_marker_pose(
-        self,
-        marker_world_points: np.ndarray,
-    ) -> tuple[np.ndarray, np.ndarray, float]:
-        marker_x = (
-            self.scene.config.tile.height / 2
-            + TILE_FACE_MARKER_SITE_OFFSET
-            + TILE_FACE_MARKER_HALF_THICKNESS
-        )
-        marker_local_points = np.column_stack(
+    def _unproject_tile(self, frame: CameraFrame, tile_mask: np.ndarray) -> np.ndarray:
+        y_positions, x_positions = np.nonzero(tile_mask)
+        depth = frame.depth[tile_mask].astype(float)
+        focal_length = self.height / (2 * np.tan(np.deg2rad(frame.vertical_fov_degrees) / 2))
+        camera_points = np.column_stack(
             (
-                np.full(len(TILE_FACE_MARKERS_YZ), marker_x),
-                TILE_FACE_MARKERS_YZ,
+                (x_positions + 0.5 - self.width / 2) * depth / focal_length,
+                -(y_positions + 0.5 - self.height / 2) * depth / focal_length,
+                -depth,
             )
         )
-        best: tuple[np.ndarray, np.ndarray, float] | None = None
-        for ordering in permutations(range(len(marker_world_points))):
-            candidate = estimate_rigid_transform(
-                marker_local_points,
-                marker_world_points[list(ordering)],
-            )
-            if best is None or candidate[2] < best[2]:
-                best = candidate
-        if best is None:
-            raise RuntimeError("No marker correspondence candidate was generated")
-        return best
+        return frame.camera_position + camera_points @ frame.camera_rotation.T
 
     def observe(self) -> PerceptionCapture:
         """Classify the visible tile and estimate its world-frame 6D pose."""
@@ -256,45 +336,48 @@ class VirtualTilePerception:
                 int(y_positions.max()),
             )
 
-        components = self._marker_components(frame, tile_mask)
-        marker_centroids = np.asarray(
+        components = self._circle_components(frame, bbox)
+        circle_centroids = np.asarray(
             [[component[:, 1].mean(), component[:, 0].mean()] for component in components],
             dtype=float,
         ).reshape((-1, 2))
-        marker_areas = tuple(len(component) for component in components)
-        marker_count = len(components)
-        tile_class = (
-            self.scene.config.perception.marked_tile_class if marker_count == 3 else "unknown"
-        )
+        circle_areas = tuple(len(component) for component in components)
+        circle_count = len(components)
+        tile_class = self.scene.config.perception.tile_class if circle_count == 3 else "unknown"
         position: np.ndarray | None = None
         rotation: np.ndarray | None = None
-        registration_rms = float("inf")
-        if marker_count == 3:
-            marker_world_points = self._unproject_markers(frame, components)
-            position, rotation, registration_rms = self._estimate_marker_pose(marker_world_points)
+        geometry_rms = float("inf")
+        if tile_pixels >= 1_000:
+            face_points = self._unproject_tile(frame, tile_mask)
+            position, rotation, geometry_rms = estimate_box_pose(
+                face_points,
+                camera_position=frame.camera_position,
+                tile_length=self.scene.config.tile.length,
+                tile_width=self.scene.config.tile.width,
+                tile_height=self.scene.config.tile.height,
+            )
 
         success = bool(
-            tile_class == self.scene.config.perception.marked_tile_class
+            tile_class == self.scene.config.perception.tile_class
             and position is not None
             and rotation is not None
-            and registration_rms <= 0.001
-            and tile_pixels >= 1_000
+            and geometry_rms <= 0.001
         )
         confidence = 0.0
         if success:
-            confidence = min(1.0, tile_pixels / 5_000) * max(0.0, 1 - registration_rms / 0.001)
+            confidence = min(1.0, tile_pixels / 5_000) * max(0.0, 1 - geometry_rms / 0.001)
         observation = TileObservation(
             success=success,
             tile_class=tile_class,
-            marker_count=marker_count,
+            circle_count=circle_count,
             position=position,
             rotation=rotation,
-            registration_rms=registration_rms,
+            geometry_rms=geometry_rms,
             confidence=float(confidence),
             tile_mask_pixels=tile_pixels,
             tile_bbox_xyxy=bbox,
-            marker_centroids_xy=marker_centroids,
-            marker_areas=marker_areas,
+            circle_centroids_xy=circle_centroids,
+            circle_areas=circle_areas,
         )
         return PerceptionCapture(frame=frame, observation=observation)
 
@@ -309,15 +392,15 @@ def _project_world_point(frame: CameraFrame, point: np.ndarray) -> tuple[float, 
 
 
 def render_debug_overlay(capture: PerceptionCapture) -> np.ndarray:
-    """Draw the tile ROI, marker detections, and estimated pose axes."""
+    """Draw the tile ROI, circle detections, and marker-free pose axes."""
 
     observation = capture.observation
     image = Image.fromarray(capture.frame.rgb.copy())
     draw = ImageDraw.Draw(image)
     if observation.tile_bbox_xyxy is not None:
         draw.rectangle(observation.tile_bbox_xyxy, outline=(255, 220, 0), width=2)
-    for x_position, y_position in observation.marker_centroids_xy:
-        radius = 6
+    for x_position, y_position in observation.circle_centroids_xy:
+        radius = 7
         draw.ellipse(
             (
                 x_position - radius,
@@ -335,7 +418,7 @@ def render_debug_overlay(capture: PerceptionCapture) -> np.ndarray:
             endpoint = observation.position + 0.035 * observation.rotation[:, axis]
             draw.line((origin, _project_world_point(capture.frame, endpoint)), fill=color, width=3)
     label = (
-        f"class={observation.tile_class} markers={observation.marker_count} "
+        f"class={observation.tile_class} circles={observation.circle_count} "
         f"confidence={observation.confidence:.3f}"
     )
     draw.rectangle((8, 8, 8 + 7 * len(label), 28), fill=(0, 0, 0))

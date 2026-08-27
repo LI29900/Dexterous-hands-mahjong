@@ -23,7 +23,7 @@ def test_robot_and_environment_compile(scene) -> None:
     assert mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_CAMERA, "discard_camera") >= 0
     assert mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_CAMERA, "inspection_camera") >= 0
     assert mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "discard_zone_visual") >= 0
-    assert mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "draw_tile_face_pip_1") >= 0
+    assert mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "draw_tile_face_ring_1") >= 0
 
 
 def test_tile_uses_configured_geometry_and_mass(scene) -> None:

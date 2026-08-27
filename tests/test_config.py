@@ -28,4 +28,4 @@ def test_virtual_perception_configuration() -> None:
     assert perception.camera_name == "inspection_camera"
     assert perception.image_width == 640
     assert perception.image_height == 480
-    assert perception.marked_tile_class == "three_dots"
+    assert perception.tile_class == "three_dots"

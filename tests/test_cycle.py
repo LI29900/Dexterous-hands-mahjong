@@ -51,15 +51,15 @@ def test_cycle_stops_after_failed_observation() -> None:
     failed_observation = TileObservation(
         success=False,
         tile_class="unknown",
-        marker_count=0,
+        circle_count=0,
         position=None,
         rotation=None,
-        registration_rms=float("inf"),
+        geometry_rms=float("inf"),
         confidence=0.0,
         tile_mask_pixels=0,
         tile_bbox_xyxy=None,
-        marker_centroids_xy=np.empty((0, 2)),
-        marker_areas=(),
+        circle_centroids_xy=np.empty((0, 2)),
+        circle_areas=(),
     )
 
     result = FullTileCycle(

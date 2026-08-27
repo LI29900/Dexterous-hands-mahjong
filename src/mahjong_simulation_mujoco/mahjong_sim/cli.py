@@ -232,9 +232,9 @@ def _print_cycle_result(result: CycleResult) -> None:
 def _print_observation(observation: TileObservation) -> None:
     print(f"perception_success: {observation.success}")
     print(f"tile_class: {observation.tile_class}")
-    print(f"marker_count: {observation.marker_count}")
+    print(f"circle_count: {observation.circle_count}")
     print(f"perception_confidence: {observation.confidence:.5f}")
-    print(f"registration_rms_m: {observation.registration_rms:.6f}")
+    print(f"geometry_rms_m: {observation.geometry_rms:.6f}")
     if observation.position is not None:
         print(
             "estimated_tile_position_m: "

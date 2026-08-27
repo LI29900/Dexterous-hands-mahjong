@@ -39,20 +39,20 @@ class TileConfig:
 
 @dataclass(frozen=True)
 class PerceptionConfig:
-    """Fixed virtual-camera and marked-tile configuration."""
+    """Fixed virtual-camera and tile-class configuration."""
 
     camera_name: str
     image_width: int
     image_height: int
-    marked_tile_class: str
+    tile_class: str
 
     def validate(self) -> None:
         if not self.camera_name:
             raise ValueError("Perception camera_name cannot be empty")
         if self.image_width <= 0 or self.image_height <= 0:
             raise ValueError("Perception image dimensions must be positive")
-        if not self.marked_tile_class:
-            raise ValueError("Perception marked_tile_class cannot be empty")
+        if not self.tile_class:
+            raise ValueError("Perception tile_class cannot be empty")
 
 
 @dataclass(frozen=True)
@@ -101,7 +101,7 @@ def load_config(path: Path = CONFIG_PATH) -> SimulationConfig:
         camera_name=str(_required(perception_raw, "camera_name", path)),
         image_width=int(_required(perception_raw, "image_width", path)),
         image_height=int(_required(perception_raw, "image_height", path)),
-        marked_tile_class=str(_required(perception_raw, "marked_tile_class", path)),
+        tile_class=str(_required(perception_raw, "tile_class", path)),
     )
     perception.validate()
 

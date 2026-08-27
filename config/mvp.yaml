@@ -36,7 +36,7 @@ perception:
   camera_name: inspection_camera
   image_width: 640
   image_height: 480
-  marked_tile_class: three_dots
+  tile_class: three_dots
 
 simulation:
   engine: mujoco
