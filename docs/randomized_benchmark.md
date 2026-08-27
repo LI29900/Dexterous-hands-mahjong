@@ -47,6 +47,15 @@ MUJOCO_GL=egl .venv/bin/mahjong-sim benchmark \
   --output outputs/cycle-benchmark.json
 ```
 
+重放报告中的单个失败样本时，使用其从 0 开始的 `trial_index`。例如重放种子
+`20260827` 的第 25 次样本（`trial_index=24`）：
+
+```bash
+make benchmark-cycle TRIALS=1 SEED=20260827 START_INDEX=24
+```
+
+单样本重放用于诊断，不满足 100 次最低样本量，因此不要附加 `--require-acceptance`。
+
 ## 报告与判定
 
 JSON 报告包含：

@@ -14,6 +14,7 @@ from mahjong_sim.grasp import (
     GraspResult,
     SingleTileGrasp,
     set_named_actuators,
+    tile_contact_state,
 )
 from mahjong_sim.kinematics import IKError, IKResult, solve_site_pose
 from mahjong_sim.motion import PositionController
@@ -395,13 +396,25 @@ class FullTileCycle:
         )
 
         self._phase("face_up_rotation")
+        # Re-establish pinch margin before changing wrist orientation. Under
+        # heavier, higher-friction samples the tile can otherwise leave the
+        # fingertips during the rotation, making any later reinforcement moot.
+        rack_grasp.reinforce_contact(duration=0.12, fraction=0.06)
         face_up, _, _ = self._move_tile(
             DISCARD_HIGH_TILE_POSITION,
             DISCARD_FACE_UP_ROTATION,
             held_transform,
             3.0,
         )
-        rack_grasp.reinforce_contact(duration=0.12, fraction=0.06)
+        if not tile_contact_state(self.scene.model, self.scene.data).bilateral:
+            return self._result(
+                rack_place=rack_place,
+                rack_pick=rack_pick,
+                failure_stage="face_up_contact",
+                transit_iterations=transit.iterations,
+                upright_iterations=upright.iterations,
+                face_up_iterations=face_up.iterations,
+            )
 
         self._phase("discard_release")
         release_tile_position = np.array(

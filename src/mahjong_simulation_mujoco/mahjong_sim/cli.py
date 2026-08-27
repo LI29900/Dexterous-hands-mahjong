@@ -327,15 +327,20 @@ def run_benchmark_demo(
     *,
     trials: int,
     seed: int,
+    start_index: int,
     output: Path,
     require_acceptance: bool,
 ) -> int:
     """Run randomized trials, print progress, and save a reproducible JSON report."""
 
+    completed = 0
+
     def print_trial(result: TrialResult) -> None:
+        nonlocal completed
+        completed += 1
         parameters = result.parameters
         print(
-            f"trial={parameters.trial_index + 1}/{trials} "
+            f"sample={completed}/{trials} trial_index={parameters.trial_index} "
             f"class={parameters.tile_class} mass_g={parameters.tile_mass * 1_000:.3f} "
             f"xy_mm=({parameters.initial_x_offset * 1_000:.2f},"
             f"{parameters.initial_y_offset * 1_000:.2f}) "
@@ -349,6 +354,7 @@ def run_benchmark_demo(
         task,
         trials=trials,
         base_seed=seed,
+        start_trial_index=start_index,
         on_trial=print_trial,
     )
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -680,6 +686,12 @@ def build_parser() -> argparse.ArgumentParser:
     benchmark.add_argument("--task", choices=("grasp", "cycle"), default="cycle")
     benchmark.add_argument("--trials", type=int, default=5)
     benchmark.add_argument("--seed", type=int, default=20260827)
+    benchmark.add_argument(
+        "--start-index",
+        type=int,
+        default=0,
+        help="zero-based first trial index; use with --trials 1 to replay a sample",
+    )
     benchmark.add_argument("--output", type=Path, default=Path("outputs/benchmark.json"))
     benchmark.add_argument("--require-acceptance", action="store_true")
     return parser
@@ -742,10 +754,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "benchmark":
         if args.trials <= 0:
             raise SystemExit("--trials must be positive")
+        if args.start_index < 0:
+            raise SystemExit("--start-index cannot be negative")
         return run_benchmark_demo(
             args.task,
             trials=args.trials,
             seed=args.seed,
+            start_index=args.start_index,
             output=args.output,
             require_acceptance=args.require_acceptance,
         )

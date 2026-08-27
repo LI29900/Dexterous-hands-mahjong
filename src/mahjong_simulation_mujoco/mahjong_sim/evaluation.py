@@ -203,6 +203,7 @@ def run_benchmark(
     *,
     trials: int,
     base_seed: int,
+    start_trial_index: int = 0,
     config: SimulationConfig | None = None,
     on_trial: Callable[[TrialResult], None] | None = None,
 ) -> BenchmarkReport:
@@ -212,9 +213,11 @@ def run_benchmark(
         raise ValueError(f"Unsupported benchmark task: {task}")
     if trials <= 0:
         raise ValueError("trials must be positive")
+    if start_trial_index < 0:
+        raise ValueError("start_trial_index cannot be negative")
     config = config or load_config()
     results: list[TrialResult] = []
-    for trial_index in range(trials):
+    for trial_index in range(start_trial_index, start_trial_index + trials):
         parameters = sample_trial_parameters(
             config,
             base_seed=base_seed,

@@ -4,6 +4,7 @@ PYTHON := .venv/bin/python
 TILE_CLASS ?= three_dots
 TRIALS ?= 5
 SEED ?= 20260827
+START_INDEX ?= 0
 
 setup:
 	git submodule update --init --recursive --depth 1
@@ -59,7 +60,7 @@ cycle-view:
 	MUJOCO_GL=glfw .venv/bin/mahjong-sim cycle-view --tile-class $(TILE_CLASS)
 
 benchmark-grasp:
-	MUJOCO_GL=egl .venv/bin/mahjong-sim benchmark --task grasp --trials $(TRIALS) --seed $(SEED) --output outputs/grasp-benchmark.json
+	MUJOCO_GL=egl .venv/bin/mahjong-sim benchmark --task grasp --trials $(TRIALS) --seed $(SEED) --start-index $(START_INDEX) --output outputs/grasp-benchmark.json
 
 benchmark-cycle:
-	MUJOCO_GL=egl .venv/bin/mahjong-sim benchmark --task cycle --trials $(TRIALS) --seed $(SEED) --output outputs/cycle-benchmark.json
+	MUJOCO_GL=egl .venv/bin/mahjong-sim benchmark --task cycle --trials $(TRIALS) --seed $(SEED) --start-index $(START_INDEX) --output outputs/cycle-benchmark.json

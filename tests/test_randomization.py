@@ -120,6 +120,40 @@ def test_wilson_interval_and_benchmark_failure_aggregation(monkeypatch) -> None:
     assert report.to_dict()["base_seed"] == 99
 
 
+def test_benchmark_can_start_at_specific_trial(monkeypatch) -> None:
+    config = load_config()
+    observed_indices: list[int] = []
+
+    def fake_trial(task, parameters, *, config=None):
+        observed_indices.append(parameters.trial_index)
+        return TrialResult(
+            parameters=parameters,
+            success=True,
+            failure_stage=None,
+            error_message=None,
+            elapsed_seconds=0.01,
+            lift_delta=0.08,
+            contact_penetration=0.001,
+            initial_perception_confidence=0.9,
+            discard_xy_error=None,
+            discard_height_error=None,
+            face_up_score=None,
+            maximum_environment_penetration=None,
+        )
+
+    monkeypatch.setattr(evaluation, "run_randomized_trial", fake_trial)
+    report = run_benchmark(
+        "grasp",
+        trials=2,
+        base_seed=99,
+        start_trial_index=24,
+        config=config,
+    )
+
+    assert observed_indices == [24, 25]
+    assert [result.parameters.trial_index for result in report.trials] == [24, 25]
+
+
 def test_randomized_visual_grasp_covers_combined_boundary() -> None:
     parameters = TrialParameters(
         base_seed=7,
@@ -143,7 +177,13 @@ def test_randomized_visual_grasp_covers_combined_boundary() -> None:
 
 @pytest.mark.parametrize(
     ("base_seed", "trial_index"),
-    [(20260827, 3), (20260827, 4), (20260828, 0)],
+    [
+        (20260827, 3),
+        (20260827, 4),
+        (20260827, 24),
+        (20260827, 34),
+        (20260828, 0),
+    ],
 )
 def test_randomized_full_cycle_recovers_known_boundary_cases(
     base_seed: int,
