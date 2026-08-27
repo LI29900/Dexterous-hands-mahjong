@@ -254,6 +254,20 @@ def initialize_data(model: mujoco.MjModel) -> mujoco.MjData:
     return data
 
 
+def _scale_fr3_position_servo_gains(model: mujoco.MjModel, scale: float) -> None:
+    """Scale FR3 position-servo stiffness and damping without affecting the hand."""
+
+    if scale <= 0:
+        raise ValueError("FR3 position-servo gain scale must be positive")
+    for actuator_id in range(model.nu):
+        joint_id = int(model.actuator_trnid[actuator_id, 0])
+        joint_name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, joint_id) or ""
+        if not joint_name.startswith("fr3_joint"):
+            continue
+        model.actuator_gainprm[actuator_id, 0] *= scale
+        model.actuator_biasprm[actuator_id, 1:3] *= scale
+
+
 def build_scene(
     config: SimulationConfig | None = None,
     *,
@@ -276,6 +290,11 @@ def build_scene(
         else tile_class or resolved_config.tile.face_class
     )
     model = build_spec(resolved_config, tile_class=resolved_tile_class).compile()
+    if trial_parameters is not None:
+        _scale_fr3_position_servo_gains(
+            model,
+            trial_parameters.arm_control_gain_scale,
+        )
     data = initialize_data(model)
     if trial_parameters is not None:
         tile_geom_id = mujoco.mj_name2id(

@@ -96,6 +96,14 @@ class RandomizationConfig:
     tile_friction_maximum: float
     control_latency_minimum: float
     control_latency_maximum: float
+    camera_position_bias: float
+    camera_rotation_bias_degrees: float
+    rgb_noise_standard_deviation_minimum: float
+    rgb_noise_standard_deviation_maximum: float
+    depth_noise_standard_deviation_minimum: float
+    depth_noise_standard_deviation_maximum: float
+    arm_control_gain_scale_minimum: float
+    arm_control_gain_scale_maximum: float
 
     def validate(self) -> None:
         if self.initial_xy_offset < 0 or self.initial_yaw_degrees < 0:
@@ -104,6 +112,22 @@ class RandomizationConfig:
             raise ValueError("Tile friction bounds must satisfy 0 < minimum <= maximum")
         if not 0 <= self.control_latency_minimum <= self.control_latency_maximum:
             raise ValueError("Control latency bounds must satisfy 0 <= minimum <= maximum")
+        if self.camera_position_bias < 0 or self.camera_rotation_bias_degrees < 0:
+            raise ValueError("Camera calibration-error bounds cannot be negative")
+        if not (
+            0
+            <= self.rgb_noise_standard_deviation_minimum
+            <= self.rgb_noise_standard_deviation_maximum
+        ):
+            raise ValueError("RGB noise bounds must satisfy 0 <= minimum <= maximum")
+        if not (
+            0
+            <= self.depth_noise_standard_deviation_minimum
+            <= self.depth_noise_standard_deviation_maximum
+        ):
+            raise ValueError("Depth noise bounds must satisfy 0 <= minimum <= maximum")
+        if not 0 < self.arm_control_gain_scale_minimum <= self.arm_control_gain_scale_maximum:
+            raise ValueError("Arm control-gain bounds must satisfy 0 < minimum <= maximum")
 
 
 @dataclass(frozen=True)
@@ -196,10 +220,25 @@ def load_config(path: Path = CONFIG_PATH) -> SimulationConfig:
     perception.validate()
     tile_friction_raw = _required(randomization_raw, "tile_sliding_friction", path)
     control_latency_raw = _required(randomization_raw, "control_latency_s", path)
+    rgb_noise_raw = _required(randomization_raw, "rgb_noise_standard_deviation", path)
+    depth_noise_raw = _required(
+        randomization_raw,
+        "depth_noise_standard_deviation_m",
+        path,
+    )
+    arm_control_gain_raw = _required(randomization_raw, "arm_control_gain_scale", path)
     if not isinstance(tile_friction_raw, list) or len(tile_friction_raw) != 2:
         raise ValueError(f"tile_sliding_friction must contain [minimum, maximum] in {path}")
     if not isinstance(control_latency_raw, list) or len(control_latency_raw) != 2:
         raise ValueError(f"control_latency_s must contain [minimum, maximum] in {path}")
+    if not isinstance(rgb_noise_raw, list) or len(rgb_noise_raw) != 2:
+        raise ValueError(f"rgb_noise_standard_deviation must contain [minimum, maximum] in {path}")
+    if not isinstance(depth_noise_raw, list) or len(depth_noise_raw) != 2:
+        raise ValueError(
+            f"depth_noise_standard_deviation_m must contain [minimum, maximum] in {path}"
+        )
+    if not isinstance(arm_control_gain_raw, list) or len(arm_control_gain_raw) != 2:
+        raise ValueError(f"arm_control_gain_scale must contain [minimum, maximum] in {path}")
     randomization = RandomizationConfig(
         initial_xy_offset=float(_required(randomization_raw, "initial_xy_offset_m", path)),
         initial_yaw_degrees=float(_required(randomization_raw, "initial_yaw_degrees", path)),
@@ -207,6 +246,16 @@ def load_config(path: Path = CONFIG_PATH) -> SimulationConfig:
         tile_friction_maximum=float(tile_friction_raw[1]),
         control_latency_minimum=float(control_latency_raw[0]),
         control_latency_maximum=float(control_latency_raw[1]),
+        camera_position_bias=float(_required(randomization_raw, "camera_position_bias_m", path)),
+        camera_rotation_bias_degrees=float(
+            _required(randomization_raw, "camera_rotation_bias_degrees", path)
+        ),
+        rgb_noise_standard_deviation_minimum=float(rgb_noise_raw[0]),
+        rgb_noise_standard_deviation_maximum=float(rgb_noise_raw[1]),
+        depth_noise_standard_deviation_minimum=float(depth_noise_raw[0]),
+        depth_noise_standard_deviation_maximum=float(depth_noise_raw[1]),
+        arm_control_gain_scale_minimum=float(arm_control_gain_raw[0]),
+        arm_control_gain_scale_maximum=float(arm_control_gain_raw[1]),
     )
     randomization.validate()
     acceptance = AcceptanceConfig(

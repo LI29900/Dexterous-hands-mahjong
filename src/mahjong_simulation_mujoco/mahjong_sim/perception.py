@@ -348,7 +348,22 @@ class RgbdTilePerception:
 
     def _unproject_tile(self, frame: CameraFrame, tile_mask: np.ndarray) -> np.ndarray:
         y_positions, x_positions = np.nonzero(tile_mask)
-        depth = frame.depth[tile_mask].astype(float)
+        depth_samples: list[np.ndarray] = []
+        for y_offset in (-1, 0, 1):
+            for x_offset in (-1, 0, 1):
+                neighbor_y = np.clip(y_positions + y_offset, 0, self.height - 1)
+                neighbor_x = np.clip(x_positions + x_offset, 0, self.width - 1)
+                valid_neighbor = tile_mask[neighbor_y, neighbor_x]
+                depth_samples.append(
+                    np.where(
+                        valid_neighbor,
+                        frame.depth[neighbor_y, neighbor_x],
+                        np.nan,
+                    )
+                )
+        # Median filtering only within the detected body suppresses depth noise
+        # without blending the tile boundary with the background.
+        depth = np.nanmedian(np.stack(depth_samples), axis=0)
         focal_length = self.height / (2 * np.tan(np.deg2rad(frame.vertical_fov_degrees) / 2))
         camera_points = np.column_stack(
             (
@@ -494,6 +509,35 @@ class RgbdTilePerception:
         )
 
 
+def _rotation_from_rpy_degrees(rpy_degrees: tuple[float, float, float]) -> np.ndarray:
+    """Return a world-frame XYZ Euler calibration-bias rotation."""
+
+    roll, pitch, yaw = np.deg2rad(rpy_degrees)
+    rotation_x = np.array(
+        [[1.0, 0.0, 0.0], [0.0, np.cos(roll), -np.sin(roll)], [0.0, np.sin(roll), np.cos(roll)]]
+    )
+    rotation_y = np.array(
+        [
+            [np.cos(pitch), 0.0, np.sin(pitch)],
+            [0.0, 1.0, 0.0],
+            [-np.sin(pitch), 0.0, np.cos(pitch)],
+        ]
+    )
+    rotation_z = np.array(
+        [[np.cos(yaw), -np.sin(yaw), 0.0], [np.sin(yaw), np.cos(yaw), 0.0], [0.0, 0.0, 1.0]]
+    )
+    return rotation_z @ rotation_y @ rotation_x
+
+
+def _make_perception_rng(scene: Scene, camera_id: int) -> np.random.Generator | None:
+    parameters = scene.trial_parameters
+    if parameters is None:
+        return None
+    return np.random.default_rng(
+        np.random.SeedSequence([parameters.perception_noise_seed, camera_id])
+    )
+
+
 def _capture_virtual_rgbd_frame(
     scene: Scene,
     *,
@@ -501,6 +545,7 @@ def _capture_virtual_rgbd_frame(
     camera_id: int,
     width: int,
     height: int,
+    noise_rng: np.random.Generator | None,
 ) -> CameraFrame:
     """Render one synchronized simulator frame with real-camera-shaped calibration data."""
 
@@ -515,12 +560,43 @@ def _capture_virtual_rgbd_frame(
         renderer.disable_depth_rendering()
     finally:
         renderer.close()
+    camera_position = data.cam_xpos[camera_id].copy()
+    camera_rotation = data.cam_xmat[camera_id].reshape(3, 3).copy()
+    parameters = scene.trial_parameters
+    if parameters is not None:
+        if noise_rng is None:
+            raise RuntimeError("Randomized perception requires a deterministic noise generator")
+        if parameters.rgb_noise_standard_deviation > 0:
+            rgb = np.clip(
+                np.rint(
+                    rgb.astype(float)
+                    + noise_rng.normal(
+                        0.0,
+                        parameters.rgb_noise_standard_deviation,
+                        size=rgb.shape,
+                    )
+                ),
+                0,
+                255,
+            ).astype(np.uint8)
+        if parameters.depth_noise_standard_deviation > 0:
+            valid_depth = np.isfinite(depth) & (depth > 0)
+            depth[valid_depth] += noise_rng.normal(
+                0.0,
+                parameters.depth_noise_standard_deviation,
+                size=int(np.count_nonzero(valid_depth)),
+            )
+            depth[valid_depth] = np.maximum(depth[valid_depth], 1e-6)
+        camera_position += np.asarray(parameters.camera_position_bias)
+        camera_rotation = (
+            _rotation_from_rpy_degrees(parameters.camera_rotation_bias_degrees) @ camera_rotation
+        )
     return CameraFrame(
         rgb=rgb,
         depth=depth,
         camera_name=camera_name,
-        camera_position=data.cam_xpos[camera_id].copy(),
-        camera_rotation=data.cam_xmat[camera_id].reshape(3, 3).copy(),
+        camera_position=camera_position,
+        camera_rotation=camera_rotation,
         vertical_fov_degrees=float(model.cam_fovy[camera_id]),
     )
 
@@ -555,6 +631,7 @@ class VirtualTilePerception(RgbdTilePerception):
         self.camera_id = mujoco.mj_name2id(scene.model, mujoco.mjtObj.mjOBJ_CAMERA, camera_name)
         if self.camera_id < 0:
             raise KeyError(f"Camera not found: {camera_name}")
+        self.noise_rng = _make_perception_rng(scene, self.camera_id)
 
     def capture_frame(self) -> CameraFrame:
         """Render synchronized RGB and metric depth without simulator labels."""
@@ -565,6 +642,7 @@ class VirtualTilePerception(RgbdTilePerception):
             camera_id=self.camera_id,
             width=self.width,
             height=self.height,
+            noise_rng=self.noise_rng,
         )
 
     def observe(self) -> PerceptionCapture:
@@ -603,6 +681,7 @@ class VirtualInitialTilePerception(RgbdTilePerception):
         self.camera_id = mujoco.mj_name2id(scene.model, mujoco.mjtObj.mjOBJ_CAMERA, camera_name)
         if self.camera_id < 0:
             raise KeyError(f"Camera not found: {camera_name}")
+        self.noise_rng = _make_perception_rng(scene, self.camera_id)
 
     def capture_frame(self) -> CameraFrame:
         return _capture_virtual_rgbd_frame(
@@ -611,6 +690,7 @@ class VirtualInitialTilePerception(RgbdTilePerception):
             camera_id=self.camera_id,
             width=self.width,
             height=self.height,
+            noise_rng=self.noise_rng,
         )
 
     def observe(self) -> InitialPerceptionCapture:

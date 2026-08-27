@@ -21,6 +21,12 @@ class TrialParameters:
     initial_yaw_degrees: float
     tile_sliding_friction: float
     control_latency_seconds: float
+    camera_position_bias: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    camera_rotation_bias_degrees: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    rgb_noise_standard_deviation: float = 0.0
+    depth_noise_standard_deviation: float = 0.0
+    arm_control_gain_scale: float = 1.0
+    perception_noise_seed: int = 0
 
 
 def sample_trial_parameters(
@@ -62,4 +68,39 @@ def sample_trial_parameters(
                 randomization.control_latency_maximum,
             )
         ),
+        camera_position_bias=tuple(
+            float(value)
+            for value in rng.uniform(
+                -randomization.camera_position_bias,
+                randomization.camera_position_bias,
+                size=3,
+            )
+        ),
+        camera_rotation_bias_degrees=tuple(
+            float(value)
+            for value in rng.uniform(
+                -randomization.camera_rotation_bias_degrees,
+                randomization.camera_rotation_bias_degrees,
+                size=3,
+            )
+        ),
+        rgb_noise_standard_deviation=float(
+            rng.uniform(
+                randomization.rgb_noise_standard_deviation_minimum,
+                randomization.rgb_noise_standard_deviation_maximum,
+            )
+        ),
+        depth_noise_standard_deviation=float(
+            rng.uniform(
+                randomization.depth_noise_standard_deviation_minimum,
+                randomization.depth_noise_standard_deviation_maximum,
+            )
+        ),
+        arm_control_gain_scale=float(
+            rng.uniform(
+                randomization.arm_control_gain_scale_minimum,
+                randomization.arm_control_gain_scale_maximum,
+            )
+        ),
+        perception_noise_seed=int(rng.integers(0, 2**32 - 1)),
     )

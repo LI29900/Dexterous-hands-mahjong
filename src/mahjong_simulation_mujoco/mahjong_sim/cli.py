@@ -347,6 +347,11 @@ def run_benchmark_demo(
             f"yaw_deg={parameters.initial_yaw_degrees:.2f} "
             f"friction={parameters.tile_sliding_friction:.3f} "
             f"latency_ms={parameters.control_latency_seconds * 1_000:.1f} "
+            f"calib_mm={np.linalg.norm(parameters.camera_position_bias) * 1_000:.2f} "
+            f"calib_deg={np.linalg.norm(parameters.camera_rotation_bias_degrees):.2f} "
+            f"depth_noise_mm={parameters.depth_noise_standard_deviation * 1_000:.2f} "
+            f"rgb_noise={parameters.rgb_noise_standard_deviation:.2f} "
+            f"arm_gain={parameters.arm_control_gain_scale:.3f} "
             f"success={result.success} failure={result.failure_stage or 'none'}"
         )
 

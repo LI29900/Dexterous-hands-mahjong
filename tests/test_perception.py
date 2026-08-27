@@ -11,6 +11,7 @@ from mahjong_sim.perception import (
     render_initial_debug_overlay,
 )
 from mahjong_sim.place import TileObservePlace
+from mahjong_sim.randomization import TrialParameters
 from mahjong_sim.scene import build_scene
 from mahjong_sim.tile_faces import CIRCLE_TILE_CLASSES, CIRCLE_TILE_FACES
 
@@ -106,6 +107,49 @@ def test_fixed_rgbd_camera_localizes_initial_tile(
     assert observation.tile_mask_pixels > 8_000
     assert not hasattr(capture.frame, "segmentation")
     assert render_initial_debug_overlay(capture).shape == (480, 640, 3)
+
+
+def test_randomized_sensor_noise_and_calibration_are_reproducible() -> None:
+    parameters = TrialParameters(
+        base_seed=22,
+        trial_index=5,
+        tile_class="three_dots",
+        tile_mass=0.00825,
+        initial_x_offset=0.0,
+        initial_y_offset=0.0,
+        initial_yaw_degrees=0.0,
+        tile_sliding_friction=0.65,
+        control_latency_seconds=0.0,
+        camera_position_bias=(0.001, -0.0005, 0.00025),
+        camera_rotation_bias_degrees=(0.2, -0.1, 0.15),
+        rgb_noise_standard_deviation=2.5,
+        depth_noise_standard_deviation=0.0004,
+        perception_noise_seed=12345,
+    )
+    first_scene = build_scene(trial_parameters=parameters)
+    second_scene = build_scene(trial_parameters=parameters)
+
+    first_capture = VirtualInitialTilePerception(first_scene).observe()
+    second_capture = VirtualInitialTilePerception(second_scene).observe()
+    true_camera_position = first_scene.data.cam_xpos[
+        VirtualInitialTilePerception(first_scene).camera_id
+    ]
+    tile_body_id = mujoco.mj_name2id(
+        first_scene.model,
+        mujoco.mjtObj.mjOBJ_BODY,
+        "draw_tile",
+    )
+    truth_position = first_scene.data.xpos[tile_body_id]
+
+    assert np.array_equal(first_capture.frame.rgb, second_capture.frame.rgb)
+    assert np.array_equal(first_capture.frame.depth, second_capture.frame.depth)
+    assert first_capture.frame.camera_position == pytest.approx(
+        true_camera_position + parameters.camera_position_bias
+    )
+    assert first_capture.observation.success
+    assert first_capture.observation.position is not None
+    position_error = np.linalg.norm(first_capture.observation.position - truth_position)
+    assert 0.0002 < position_error < 0.005
 
 
 @pytest.mark.parametrize("tile_class", CIRCLE_TILE_CLASSES)

@@ -58,7 +58,7 @@ class BenchmarkReport:
         """Return a JSON-serializable report without simulator objects or arrays."""
 
         payload = asdict(self)
-        payload["schema_version"] = 1
+        payload["schema_version"] = 2
         return payload
 
 

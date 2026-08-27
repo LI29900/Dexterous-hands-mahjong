@@ -53,6 +53,11 @@ simulation:
     initial_yaw_degrees: 10.0
     tile_sliding_friction: [0.55, 0.75]
     control_latency_s: [0.0, 0.020]
+    camera_position_bias_m: 0.001
+    camera_rotation_bias_degrees: 0.25
+    rgb_noise_standard_deviation: [0.0, 3.0]
+    depth_noise_standard_deviation_m: [0.0, 0.0005]
+    arm_control_gain_scale: [0.90, 1.10]
 
 acceptance:
   single_tile_trials: 100

@@ -53,6 +53,14 @@ def test_randomization_and_acceptance_configuration() -> None:
     assert config.randomization.tile_friction_maximum == pytest.approx(0.75)
     assert config.randomization.control_latency_minimum == pytest.approx(0.0)
     assert config.randomization.control_latency_maximum == pytest.approx(0.020)
+    assert config.randomization.camera_position_bias == pytest.approx(0.001)
+    assert config.randomization.camera_rotation_bias_degrees == pytest.approx(0.25)
+    assert config.randomization.rgb_noise_standard_deviation_minimum == pytest.approx(0.0)
+    assert config.randomization.rgb_noise_standard_deviation_maximum == pytest.approx(3.0)
+    assert config.randomization.depth_noise_standard_deviation_minimum == pytest.approx(0.0)
+    assert config.randomization.depth_noise_standard_deviation_maximum == pytest.approx(0.0005)
+    assert config.randomization.arm_control_gain_scale_minimum == pytest.approx(0.90)
+    assert config.randomization.arm_control_gain_scale_maximum == pytest.approx(1.10)
     assert config.acceptance.single_tile_trials == 100
     assert config.acceptance.single_tile_success_rate == pytest.approx(0.95)
     assert config.acceptance.full_cycle_trials == 100

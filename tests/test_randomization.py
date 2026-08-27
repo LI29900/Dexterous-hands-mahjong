@@ -32,6 +32,30 @@ def test_trial_sampling_is_reproducible_and_bounded() -> None:
         <= first.control_latency_seconds
         <= config.randomization.control_latency_maximum
     )
+    assert all(
+        abs(value) <= config.randomization.camera_position_bias
+        for value in first.camera_position_bias
+    )
+    assert all(
+        abs(value) <= config.randomization.camera_rotation_bias_degrees
+        for value in first.camera_rotation_bias_degrees
+    )
+    assert (
+        config.randomization.rgb_noise_standard_deviation_minimum
+        <= first.rgb_noise_standard_deviation
+        <= config.randomization.rgb_noise_standard_deviation_maximum
+    )
+    assert (
+        config.randomization.depth_noise_standard_deviation_minimum
+        <= first.depth_noise_standard_deviation
+        <= config.randomization.depth_noise_standard_deviation_maximum
+    )
+    assert (
+        config.randomization.arm_control_gain_scale_minimum
+        <= first.arm_control_gain_scale
+        <= config.randomization.arm_control_gain_scale_maximum
+    )
+    assert 0 <= first.perception_noise_seed < 2**32
 
 
 def test_randomized_scene_applies_recorded_physics_and_pose() -> None:
@@ -45,8 +69,10 @@ def test_randomized_scene_applies_recorded_physics_and_pose() -> None:
         initial_yaw_degrees=8.0,
         tile_sliding_friction=0.57,
         control_latency_seconds=0.018,
+        arm_control_gain_scale=0.9,
     )
 
+    reference_scene = build_scene()
     scene = build_scene(trial_parameters=parameters)
     body_id = mujoco.mj_name2id(scene.model, mujoco.mjtObj.mjOBJ_BODY, "draw_tile")
     geom_id = mujoco.mj_name2id(
@@ -60,6 +86,12 @@ def test_randomized_scene_applies_recorded_physics_and_pose() -> None:
     assert scene.control_latency_seconds == pytest.approx(0.018)
     assert scene.model.body_mass[body_id] == pytest.approx(0.009)
     assert scene.model.geom_friction[geom_id, 0] == pytest.approx(0.57)
+    assert scene.model.actuator_gainprm[:7, 0] == pytest.approx(
+        0.9 * reference_scene.model.actuator_gainprm[:7, 0]
+    )
+    assert scene.model.actuator_gainprm[7:, 0] == pytest.approx(
+        reference_scene.model.actuator_gainprm[7:, 0]
+    )
     assert scene.data.xpos[body_id, :2] == pytest.approx(TILE_INITIAL_POS[:2] + [0.004, -0.003])
     assert scene.data.xmat[body_id].reshape(3, 3)[1, 0] == pytest.approx(np.sin(np.deg2rad(8.0)))
 
@@ -118,6 +150,7 @@ def test_wilson_interval_and_benchmark_failure_aggregation(monkeypatch) -> None:
     assert not report.meets_success_rate
     assert not report.accepted
     assert report.to_dict()["base_seed"] == 99
+    assert report.to_dict()["schema_version"] == 2
 
 
 def test_benchmark_can_start_at_specific_trial(monkeypatch) -> None:
