@@ -112,3 +112,14 @@ make cycle-view
 ```bash
 make cycle-view TILE_CLASS=nine_dots
 ```
+
+运行可复现的随机化抓取或完整循环评估：
+
+```bash
+make benchmark-grasp TRIALS=5 SEED=20260827
+make benchmark-cycle TRIALS=5 SEED=20260827
+```
+
+随机范围覆盖质量 7.5–9 g、初始位置 ±5 mm、偏航 ±10°、滑动摩擦 0.55–0.75
+和控制延迟 0–20 ms。JSON 报告写入 `outputs/grasp-benchmark.json` 或
+`outputs/cycle-benchmark.json`；完整 100 次验收方法见 `docs/randomized_benchmark.md`。

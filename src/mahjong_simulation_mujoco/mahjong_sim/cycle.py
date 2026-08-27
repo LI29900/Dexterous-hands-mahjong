@@ -15,16 +15,23 @@ from mahjong_sim.grasp import (
     SingleTileGrasp,
     set_named_actuators,
 )
-from mahjong_sim.kinematics import IKResult, solve_site_pose
+from mahjong_sim.kinematics import IKError, IKResult, solve_site_pose
 from mahjong_sim.motion import PositionController
 from mahjong_sim.perception import InitialTileObservation, TileObservation
 from mahjong_sim.place import PlaceResult, TileObservePlace, tile_has_hand_contact
-from mahjong_sim.scene import DISCARD_CENTER, RACK_BASE_TOP, RACK_SLOT_CENTER, Scene
+from mahjong_sim.scene import (
+    DISCARD_CENTER,
+    FR3_HOME_QPOS,
+    RACK_BASE_TOP,
+    RACK_SLOT_CENTER,
+    Scene,
+)
 
 TRANSIT_WRIST_POSITION = np.array([0.55, -0.10, 0.50], dtype=float)
 DISCARD_HIGH_TILE_POSITION = np.array([DISCARD_CENTER[0], DISCARD_CENTER[1], 0.30])
 DISCARD_RELEASE_HEIGHT = 0.060
 DISCARD_RETREAT_CLEARANCE = 0.12
+DISCARD_RELEASE_XY_OFFSET = np.array([0.0, 0.012])
 DISCARD_FACE_UP_ROTATION = np.array(
     [
         [0.0, -1.0, 0.0],
@@ -133,14 +140,34 @@ class FullTileCycle:
             raise RuntimeError("Cycle controller is not initialized")
         model = self.scene.model
         data = self.scene.data
-        solution = solve_site_pose(
-            model,
-            data.qpos,
-            site_name="sharpa/wrist_site",
-            joint_names=FR3_JOINT_NAMES,
-            target_position=target_position,
-            target_rotation=target_rotation,
-        )
+        solution: IKResult | None = None
+        last_error: IKError | None = None
+        # Reachable poses near a singular basin can require stronger damping.
+        # The ordered retries are deterministic and preserve the same target.
+        home_seed = data.qpos.copy()
+        home_seed[: len(FR3_JOINT_NAMES)] = FR3_HOME_QPOS
+        for initial_qpos in (data.qpos, home_seed):
+            for damping, max_iterations in ((5e-4, 500), (1e-3, 1_500), (5e-3, 1_500)):
+                try:
+                    solution = solve_site_pose(
+                        model,
+                        initial_qpos,
+                        site_name="sharpa/wrist_site",
+                        joint_names=FR3_JOINT_NAMES,
+                        target_position=target_position,
+                        target_rotation=target_rotation,
+                        max_iterations=max_iterations,
+                        damping=damping,
+                    )
+                    break
+                except IKError as error:
+                    last_error = error
+            if solution is not None:
+                break
+        if solution is None:
+            if last_error is None:
+                raise RuntimeError("IK retry loop produced no result or error")
+            raise last_error
         target = data.ctrl.copy()
         target[: len(FR3_JOINT_NAMES)] = solution.joint_positions
         self.controller.move_to(target, duration)
@@ -374,10 +401,15 @@ class FullTileCycle:
             held_transform,
             3.0,
         )
+        rack_grasp.reinforce_contact(duration=0.12, fraction=0.06)
 
         self._phase("discard_release")
         release_tile_position = np.array(
-            [DISCARD_CENTER[0], DISCARD_CENTER[1], DISCARD_RELEASE_HEIGHT]
+            [
+                DISCARD_CENTER[0] + DISCARD_RELEASE_XY_OFFSET[0],
+                DISCARD_CENTER[1] + DISCARD_RELEASE_XY_OFFSET[1],
+                DISCARD_RELEASE_HEIGHT,
+            ]
         )
         release, release_wrist, release_rotation = self._move_tile(
             release_tile_position,
@@ -385,6 +417,7 @@ class FullTileCycle:
             held_transform,
             2.5,
         )
+        self.controller.hold(0.5)
 
         open_target = self.scene.data.ctrl.copy()
         set_named_actuators(
@@ -393,7 +426,7 @@ class FullTileCycle:
             HAND_ACTUATOR_NAMES[:9],
             HAND_PREPARE_QPOS[:9],
         )
-        self.controller.move_to(open_target, 1.2)
+        self.controller.move_to(open_target, 0.4)
         self.controller.hold(1.5)
         self._move_wrist(
             release_wrist + np.array([0.0, 0.0, DISCARD_RETREAT_CLEARANCE]),

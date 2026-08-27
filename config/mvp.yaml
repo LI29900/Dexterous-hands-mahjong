@@ -48,13 +48,14 @@ perception:
 
 simulation:
   engine: mujoco
-  randomize:
-    - tile_mass
-    - contact_friction
-    - tile_initial_pose
-    - control_latency
+  randomization:
+    initial_xy_offset_m: 0.005
+    initial_yaw_degrees: 10.0
+    tile_sliding_friction: [0.55, 0.75]
+    control_latency_s: [0.0, 0.020]
 
 acceptance:
   single_tile_trials: 100
   single_tile_success_rate: 0.95
+  full_cycle_trials: 100
   full_cycle_success_rate: 0.90

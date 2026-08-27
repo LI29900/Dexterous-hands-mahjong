@@ -1,12 +1,13 @@
 """Build the initial FR3 + Sharpa Wave mahjong scene."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import mujoco
 import numpy as np
 
 from mahjong_sim.config import SimulationConfig, load_config
 from mahjong_sim.paths import FR3_MODEL_PATH, SHARPA_RIGHT_MODEL_PATH
+from mahjong_sim.randomization import TrialParameters
 from mahjong_sim.tile_faces import get_circle_tile_face
 
 FR3_HOME_QPOS = np.array([0.0, -0.35, 0.0, -1.95, 0.0, 1.65, 0.785], dtype=float)
@@ -26,6 +27,13 @@ class Scene:
     data: mujoco.MjData
     config: SimulationConfig
     tile_class: str
+    trial_parameters: TrialParameters | None = None
+
+    @property
+    def control_latency_seconds(self) -> float:
+        if self.trial_parameters is None:
+            return 0.0
+        return self.trial_parameters.control_latency_seconds
 
 
 def _require_model_assets() -> None:
@@ -250,16 +258,52 @@ def build_scene(
     config: SimulationConfig | None = None,
     *,
     tile_class: str | None = None,
+    trial_parameters: TrialParameters | None = None,
 ) -> Scene:
     """Compile and initialize the complete MVP scene."""
 
     resolved_config = config or load_config()
-    resolved_tile_class = tile_class or resolved_config.tile.face_class
+    if trial_parameters is not None:
+        if tile_class is not None and tile_class != trial_parameters.tile_class:
+            raise ValueError("tile_class must match trial_parameters.tile_class")
+        resolved_config = replace(
+            resolved_config,
+            tile=replace(resolved_config.tile, nominal_mass=trial_parameters.tile_mass),
+        )
+    resolved_tile_class = (
+        trial_parameters.tile_class
+        if trial_parameters is not None
+        else tile_class or resolved_config.tile.face_class
+    )
     model = build_spec(resolved_config, tile_class=resolved_tile_class).compile()
     data = initialize_data(model)
+    if trial_parameters is not None:
+        tile_geom_id = mujoco.mj_name2id(
+            model,
+            mujoco.mjtObj.mjOBJ_GEOM,
+            "draw_tile_collision",
+        )
+        model.geom_friction[tile_geom_id, 0] = trial_parameters.tile_sliding_friction
+        tile_joint_id = mujoco.mj_name2id(
+            model,
+            mujoco.mjtObj.mjOBJ_JOINT,
+            "draw_tile_freejoint",
+        )
+        tile_qpos_address = model.jnt_qposadr[tile_joint_id]
+        data.qpos[tile_qpos_address] += trial_parameters.initial_x_offset
+        data.qpos[tile_qpos_address + 1] += trial_parameters.initial_y_offset
+        half_yaw = np.deg2rad(trial_parameters.initial_yaw_degrees) / 2
+        data.qpos[tile_qpos_address + 3 : tile_qpos_address + 7] = [
+            np.cos(half_yaw),
+            0.0,
+            0.0,
+            np.sin(half_yaw),
+        ]
+        mujoco.mj_forward(model, data)
     return Scene(
         model=model,
         data=data,
         config=resolved_config,
         tile_class=resolved_tile_class,
+        trial_parameters=trial_parameters,
     )

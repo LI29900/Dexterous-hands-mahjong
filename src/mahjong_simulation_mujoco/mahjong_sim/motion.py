@@ -1,5 +1,6 @@
 """Deterministic low-level motion helpers for the simulation."""
 
+from collections import deque
 from collections.abc import Callable
 
 import mujoco
@@ -22,22 +23,41 @@ class PositionController:
         data: mujoco.MjData,
         *,
         compensated_dofs: int = 29,
+        control_latency_seconds: float = 0.0,
         after_step: Callable[[], None] | None = None,
     ) -> None:
+        if control_latency_seconds < 0:
+            raise ValueError("control_latency_seconds cannot be negative")
         self.model = model
         self.data = data
         self.compensated_dofs = compensated_dofs
         self.after_step = after_step
+        self.control_latency_seconds = float(control_latency_seconds)
+        self.latency_steps = round(self.control_latency_seconds / model.opt.timestep)
+        self._delayed_controls = deque(
+            (data.ctrl.copy() for _ in range(self.latency_steps)),
+            maxlen=self.latency_steps + 1,
+        )
+        self.last_applied_control = data.ctrl.copy()
 
     def step(self) -> None:
         """Advance one step while compensating robot bias forces."""
 
+        commanded_control = self.data.ctrl.copy()
+        if self.latency_steps:
+            self._delayed_controls.append(commanded_control)
+            applied_control = self._delayed_controls.popleft()
+        else:
+            applied_control = commanded_control
+        self.data.ctrl[:] = applied_control
+        self.last_applied_control = applied_control.copy()
         mujoco.mj_step1(self.model, self.data)
         self.data.qfrc_applied[:] = 0
         self.data.qfrc_applied[: self.compensated_dofs] = self.data.qfrc_bias[
             : self.compensated_dofs
         ]
         mujoco.mj_step2(self.model, self.data)
+        self.data.ctrl[:] = commanded_control
         if self.after_step is not None:
             self.after_step()
 

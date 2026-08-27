@@ -42,3 +42,18 @@ def test_unknown_configured_tile_face_is_rejected() -> None:
 
     with pytest.raises(ValueError, match="Unsupported tile class"):
         tile.validate()
+
+
+def test_randomization_and_acceptance_configuration() -> None:
+    config = load_config()
+
+    assert config.randomization.initial_xy_offset == pytest.approx(0.005)
+    assert config.randomization.initial_yaw_degrees == pytest.approx(10.0)
+    assert config.randomization.tile_friction_minimum == pytest.approx(0.55)
+    assert config.randomization.tile_friction_maximum == pytest.approx(0.75)
+    assert config.randomization.control_latency_minimum == pytest.approx(0.0)
+    assert config.randomization.control_latency_maximum == pytest.approx(0.020)
+    assert config.acceptance.single_tile_trials == 100
+    assert config.acceptance.single_tile_success_rate == pytest.approx(0.95)
+    assert config.acceptance.full_cycle_trials == 100
+    assert config.acceptance.full_cycle_success_rate == pytest.approx(0.90)

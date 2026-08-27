@@ -87,6 +87,44 @@ class PerceptionConfig:
 
 
 @dataclass(frozen=True)
+class RandomizationConfig:
+    """Bounded distributions used by reproducible simulation trials."""
+
+    initial_xy_offset: float
+    initial_yaw_degrees: float
+    tile_friction_minimum: float
+    tile_friction_maximum: float
+    control_latency_minimum: float
+    control_latency_maximum: float
+
+    def validate(self) -> None:
+        if self.initial_xy_offset < 0 or self.initial_yaw_degrees < 0:
+            raise ValueError("Initial pose randomization bounds cannot be negative")
+        if not 0 < self.tile_friction_minimum <= self.tile_friction_maximum:
+            raise ValueError("Tile friction bounds must satisfy 0 < minimum <= maximum")
+        if not 0 <= self.control_latency_minimum <= self.control_latency_maximum:
+            raise ValueError("Control latency bounds must satisfy 0 <= minimum <= maximum")
+
+
+@dataclass(frozen=True)
+class AcceptanceConfig:
+    """Required trial counts and raw success-rate thresholds."""
+
+    single_tile_trials: int
+    single_tile_success_rate: float
+    full_cycle_trials: int
+    full_cycle_success_rate: float
+
+    def validate(self) -> None:
+        if self.single_tile_trials <= 0 or self.full_cycle_trials <= 0:
+            raise ValueError("Acceptance trial counts must be positive")
+        if not 0 <= self.single_tile_success_rate <= 1:
+            raise ValueError("single_tile_success_rate must be in [0, 1]")
+        if not 0 <= self.full_cycle_success_rate <= 1:
+            raise ValueError("full_cycle_success_rate must be in [0, 1]")
+
+
+@dataclass(frozen=True)
 class SimulationConfig:
     """Subset of project configuration needed to build the initial simulation."""
 
@@ -95,6 +133,8 @@ class SimulationConfig:
     hand_side: str
     tile: TileConfig
     perception: PerceptionConfig
+    randomization: RandomizationConfig
+    acceptance: AcceptanceConfig
 
 
 def _required(mapping: dict[str, Any], key: str, source: Path) -> Any:
@@ -116,6 +156,9 @@ def load_config(path: Path = CONFIG_PATH) -> SimulationConfig:
     robot = _required(raw, "robot", path)
     tile_raw = _required(raw, "mahjong_tile", path)
     perception_raw = _required(raw, "perception", path)
+    simulation_raw = _required(raw, "simulation", path)
+    randomization_raw = _required(simulation_raw, "randomization", path)
+    acceptance_raw = _required(raw, "acceptance", path)
     tile_color_raw = _required(perception_raw, "tile_color_threshold", path)
     size = _required(tile_raw, "size_m", path)
     mass = _required(tile_raw, "mass_kg", path)
@@ -151,6 +194,28 @@ def load_config(path: Path = CONFIG_PATH) -> SimulationConfig:
         tile_color_threshold=tile_color_threshold,
     )
     perception.validate()
+    tile_friction_raw = _required(randomization_raw, "tile_sliding_friction", path)
+    control_latency_raw = _required(randomization_raw, "control_latency_s", path)
+    if not isinstance(tile_friction_raw, list) or len(tile_friction_raw) != 2:
+        raise ValueError(f"tile_sliding_friction must contain [minimum, maximum] in {path}")
+    if not isinstance(control_latency_raw, list) or len(control_latency_raw) != 2:
+        raise ValueError(f"control_latency_s must contain [minimum, maximum] in {path}")
+    randomization = RandomizationConfig(
+        initial_xy_offset=float(_required(randomization_raw, "initial_xy_offset_m", path)),
+        initial_yaw_degrees=float(_required(randomization_raw, "initial_yaw_degrees", path)),
+        tile_friction_minimum=float(tile_friction_raw[0]),
+        tile_friction_maximum=float(tile_friction_raw[1]),
+        control_latency_minimum=float(control_latency_raw[0]),
+        control_latency_maximum=float(control_latency_raw[1]),
+    )
+    randomization.validate()
+    acceptance = AcceptanceConfig(
+        single_tile_trials=int(_required(acceptance_raw, "single_tile_trials", path)),
+        single_tile_success_rate=float(_required(acceptance_raw, "single_tile_success_rate", path)),
+        full_cycle_trials=int(_required(acceptance_raw, "full_cycle_trials", path)),
+        full_cycle_success_rate=float(_required(acceptance_raw, "full_cycle_success_rate", path)),
+    )
+    acceptance.validate()
 
     config = SimulationConfig(
         arm_model=str(_required(_required(robot, "arm", path), "model", path)),
@@ -158,6 +223,8 @@ def load_config(path: Path = CONFIG_PATH) -> SimulationConfig:
         hand_side=str(_required(_required(robot, "hand", path), "side", path)),
         tile=tile,
         perception=perception,
+        randomization=randomization,
+        acceptance=acceptance,
     )
     if config.arm_model != "franka_research_3":
         raise ValueError(f"Initial scene supports franka_research_3, got {config.arm_model}")

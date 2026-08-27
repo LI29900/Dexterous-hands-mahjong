@@ -158,7 +158,12 @@ class SingleTileGrasp:
         if initial_observer is not None and configured_tile_position is not None:
             raise ValueError("initial_observer and configured_tile_position are mutually exclusive")
         self.scene = scene
-        self.controller = PositionController(scene.model, scene.data, after_step=after_step)
+        self.controller = PositionController(
+            scene.model,
+            scene.data,
+            control_latency_seconds=scene.control_latency_seconds,
+            after_step=after_step,
+        )
         self.initial_observer = initial_observer
         self.configured_tile_position = configured_tile_position
         self.configured_tile_yaw_radians = configured_tile_yaw_radians
@@ -238,7 +243,13 @@ class SingleTileGrasp:
                 break
         return closure_fraction
 
-    def _apply_contact_squeeze(self, duration: float = 0.04, fraction: float = 0.06) -> None:
+    def reinforce_contact(self, duration: float = 0.04, fraction: float = 0.06) -> None:
+        """Add a small fraction of the remaining closure after contact is established."""
+
+        if duration <= 0:
+            raise ValueError("duration must be positive")
+        if not 0 <= fraction <= 1:
+            raise ValueError("fraction must be in [0, 1]")
         model = self.scene.model
         data = self.scene.data
         start = data.ctrl.copy()
@@ -310,7 +321,7 @@ class SingleTileGrasp:
         closure_fraction = self._close_until_bilateral_contact()
         contact = tile_contact_state(model, data)
         if contact.bilateral:
-            self._apply_contact_squeeze()
+            self.reinforce_contact()
 
         target = data.ctrl.copy()
         target[:7] = plan.pregrasp.joint_positions

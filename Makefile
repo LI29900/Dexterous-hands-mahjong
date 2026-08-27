@@ -1,7 +1,9 @@
-.PHONY: setup check test lint format sim snapshot grasp grasp-view place place-view perceive perceive-initial perceive-all cycle cycle-view
+.PHONY: setup check test lint format sim snapshot grasp grasp-view place place-view perceive perceive-initial perceive-all cycle cycle-view benchmark-grasp benchmark-cycle
 
 PYTHON := .venv/bin/python
 TILE_CLASS ?= three_dots
+TRIALS ?= 5
+SEED ?= 20260827
 
 setup:
 	git submodule update --init --recursive --depth 1
@@ -55,3 +57,9 @@ cycle:
 
 cycle-view:
 	MUJOCO_GL=glfw .venv/bin/mahjong-sim cycle-view --tile-class $(TILE_CLASS)
+
+benchmark-grasp:
+	MUJOCO_GL=egl .venv/bin/mahjong-sim benchmark --task grasp --trials $(TRIALS) --seed $(SEED) --output outputs/grasp-benchmark.json
+
+benchmark-cycle:
+	MUJOCO_GL=egl .venv/bin/mahjong-sim benchmark --task cycle --trials $(TRIALS) --seed $(SEED) --output outputs/cycle-benchmark.json

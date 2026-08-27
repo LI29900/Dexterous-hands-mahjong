@@ -1,6 +1,7 @@
 """Command-line entry points for checking and running the simulation."""
 
 import argparse
+import json
 import sys
 import time
 from pathlib import Path
@@ -10,6 +11,7 @@ import numpy as np
 from PIL import Image
 
 from mahjong_sim.cycle import CycleResult, FullTileCycle
+from mahjong_sim.evaluation import BenchmarkTask, TrialResult, run_benchmark
 from mahjong_sim.grasp import SingleTileGrasp
 from mahjong_sim.perception import (
     InitialPerceptionCapture,
@@ -320,6 +322,53 @@ def run_initial_perception_demo(output: Path, width: int, height: int) -> int:
     return 0 if capture.observation.success else 1
 
 
+def run_benchmark_demo(
+    task: BenchmarkTask,
+    *,
+    trials: int,
+    seed: int,
+    output: Path,
+    require_acceptance: bool,
+) -> int:
+    """Run randomized trials, print progress, and save a reproducible JSON report."""
+
+    def print_trial(result: TrialResult) -> None:
+        parameters = result.parameters
+        print(
+            f"trial={parameters.trial_index + 1}/{trials} "
+            f"class={parameters.tile_class} mass_g={parameters.tile_mass * 1_000:.3f} "
+            f"xy_mm=({parameters.initial_x_offset * 1_000:.2f},"
+            f"{parameters.initial_y_offset * 1_000:.2f}) "
+            f"yaw_deg={parameters.initial_yaw_degrees:.2f} "
+            f"friction={parameters.tile_sliding_friction:.3f} "
+            f"latency_ms={parameters.control_latency_seconds * 1_000:.1f} "
+            f"success={result.success} failure={result.failure_stage or 'none'}"
+        )
+
+    report = run_benchmark(
+        task,
+        trials=trials,
+        base_seed=seed,
+        on_trial=print_trial,
+    )
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(
+        json.dumps(report.to_dict(), indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    print(f"benchmark_task: {report.task}")
+    print(f"base_seed: {report.base_seed}")
+    print(f"successes: {report.success_count}/{report.trial_count}")
+    print(f"success_rate: {report.success_rate:.3f}")
+    print(f"wilson_95_interval: [{report.wilson_95_low:.3f}, {report.wilson_95_high:.3f}]")
+    print(f"target_success_rate: {report.target_success_rate:.3f}")
+    print(f"required_trial_count: {report.required_trial_count}")
+    print(f"acceptance_passed: {report.accepted}")
+    print(f"failure_counts: {report.failure_counts}")
+    print(f"benchmark_report: {output.resolve()}")
+    return 1 if require_acceptance and not report.accepted else 0
+
+
 def _capture_tile_at_observation(
     tile_class: str | None,
     width: int,
@@ -624,6 +673,15 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="circle-suit face to run; defaults to config/mvp.yaml",
     )
+    benchmark = subparsers.add_parser(
+        "benchmark",
+        help="run reproducible randomized grasp or full-cycle trials",
+    )
+    benchmark.add_argument("--task", choices=("grasp", "cycle"), default="cycle")
+    benchmark.add_argument("--trials", type=int, default=5)
+    benchmark.add_argument("--seed", type=int, default=20260827)
+    benchmark.add_argument("--output", type=Path, default=Path("outputs/benchmark.json"))
+    benchmark.add_argument("--require-acceptance", action="store_true")
     return parser
 
 
@@ -681,6 +739,16 @@ def main(argv: list[str] | None = None) -> int:
         )
     if args.command == "cycle-view":
         return launch_cycle_viewer(args.tile_class)
+    if args.command == "benchmark":
+        if args.trials <= 0:
+            raise SystemExit("--trials must be positive")
+        return run_benchmark_demo(
+            args.task,
+            trials=args.trials,
+            seed=args.seed,
+            output=args.output,
+            require_acceptance=args.require_acceptance,
+        )
     raise AssertionError(f"Unhandled command: {args.command}")
 
 
