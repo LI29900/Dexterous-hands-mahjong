@@ -123,3 +123,7 @@ make benchmark-cycle TRIALS=5 SEED=20260827
 随机范围覆盖质量 7.5–9 g、初始位置 ±5 mm、偏航 ±10°、滑动摩擦 0.55–0.75
 和控制延迟 0–20 ms。JSON 报告写入 `outputs/grasp-benchmark.json` 或
 `outputs/cycle-benchmark.json`；完整 100 次验收方法见 `docs/randomized_benchmark.md`。
+
+当前正式仿真基线（种子 `20260827`）为：视觉引导抓取 100/100，完整单牌循环
+98/100，两项均达到 MVP 门槛。详细结果见
+`docs/benchmarks/2026-08-27-seed-20260827.md`。
