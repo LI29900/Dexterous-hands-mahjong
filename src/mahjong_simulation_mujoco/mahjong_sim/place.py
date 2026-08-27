@@ -17,6 +17,7 @@ from mahjong_sim.grasp import (
     tile_contact_state,
 )
 from mahjong_sim.kinematics import IKResult, solve_site_pose
+from mahjong_sim.perception import TileObservation
 from mahjong_sim.scene import RACK_BASE_TOP, RACK_RAIL_TOP, RACK_SLOT_CENTER, Scene
 
 OBSERVATION_WRIST_POSITION = np.array([0.55, -0.10, 0.50], dtype=float)
@@ -40,6 +41,7 @@ class PlaceResult:
     observation_ik_iterations: int
     preplace_ik_iterations: int
     release_ik_iterations: int
+    planning_pose_source: str
 
 
 def tile_has_hand_contact(model: mujoco.MjModel, data: mujoco.MjData) -> bool:
@@ -62,7 +64,7 @@ class TileObservePlace:
         scene: Scene,
         *,
         after_step: Callable[[], None] | None = None,
-        on_observation: Callable[[], None] | None = None,
+        on_observation: Callable[[], TileObservation | None] | None = None,
     ) -> None:
         self.scene = scene
         self.grasp = SingleTileGrasp(scene, after_step=after_step)
@@ -110,19 +112,28 @@ class TileObservePlace:
                 observation_ik_iterations=0,
                 preplace_ik_iterations=0,
                 release_ik_iterations=0,
+                planning_pose_source="simulation_truth",
             )
-
-        wrist_rotation = data.site_xmat[self.wrist_site_id].reshape(3, 3).copy()
-        tile_offset_hand = wrist_rotation.T @ (
-            data.xpos[self.tile_body_id] - data.site_xpos[self.wrist_site_id]
-        )
 
         observation_ik = self._move_wrist(OBSERVATION_WRIST_POSITION, 2.5)
         self.controller.hold(0.5)
         observation_position = data.xpos[self.tile_body_id].copy()
         observation_contact = tile_contact_state(model, data).bilateral
+        tile_observation = None
         if self.on_observation is not None:
-            self.on_observation()
+            tile_observation = self.on_observation()
+        wrist_rotation = data.site_xmat[self.wrist_site_id].reshape(3, 3).copy()
+        wrist_position = data.site_xpos[self.wrist_site_id].copy()
+        if (
+            tile_observation is not None
+            and tile_observation.success
+            and tile_observation.position is not None
+        ):
+            tile_offset_hand = wrist_rotation.T @ (tile_observation.position - wrist_position)
+            planning_pose_source = "perception"
+        else:
+            tile_offset_hand = wrist_rotation.T @ (observation_position - wrist_position)
+            planning_pose_source = "simulation_truth"
         if not observation_contact:
             return PlaceResult(
                 success=False,
@@ -137,6 +148,7 @@ class TileObservePlace:
                 observation_ik_iterations=observation_ik.iterations,
                 preplace_ik_iterations=0,
                 release_ik_iterations=0,
+                planning_pose_source=planning_pose_source,
             )
 
         release_tile_position = np.array(
@@ -192,4 +204,5 @@ class TileObservePlace:
             observation_ik_iterations=observation_ik.iterations,
             preplace_ik_iterations=preplace_ik.iterations,
             release_ik_iterations=release_ik.iterations,
+            planning_pose_source=planning_pose_source,
         )

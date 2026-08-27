@@ -52,6 +52,9 @@ class CycleResult:
     rack_place: PlaceResult
     rack_pick: GraspResult | None
     observation: TileObservation | None
+    observations: tuple[TileObservation, ...]
+    planning_pose_source: str
+    visual_planning_updates: int
     final_tile_position: np.ndarray
     discard_xy_error: float
     discard_height_error: float
@@ -80,6 +83,8 @@ class FullTileCycle:
         self.on_phase = on_phase
         self.observer = observer
         self.observation: TileObservation | None = None
+        self.observations: list[TileObservation] = []
+        self.visual_planning_updates = 0
         self.controller: PositionController | None = None
         self.maximum_environment_penetration = 0.0
         self.phases: list[str] = []
@@ -109,9 +114,11 @@ class FullTileCycle:
         if self.on_phase is not None:
             self.on_phase(name)
 
-    def _observe_tile(self) -> None:
+    def _observe_tile(self) -> TileObservation | None:
         if self.observer is not None:
             self.observation = self.observer()
+            self.observations.append(self.observation)
+        return self.observation
 
     def _move_wrist(
         self,
@@ -136,15 +143,31 @@ class FullTileCycle:
         self.controller.move_to(target, duration)
         return solution
 
-    def _held_tile_transform(self) -> HeldTileTransform:
+    def _held_tile_transform(
+        self,
+        observation: TileObservation | None = None,
+    ) -> tuple[HeldTileTransform, str]:
         data = self.scene.data
         wrist_rotation = data.site_xmat[self.wrist_site_id].reshape(3, 3).copy()
-        tile_rotation = data.xmat[self.tile_body_id].reshape(3, 3).copy()
-        return HeldTileTransform(
+        if (
+            observation is not None
+            and observation.success
+            and observation.position is not None
+            and observation.rotation is not None
+        ):
+            tile_position = observation.position
+            tile_rotation = observation.rotation
+            source = "perception"
+        else:
+            tile_position = data.xpos[self.tile_body_id].copy()
+            tile_rotation = data.xmat[self.tile_body_id].reshape(3, 3).copy()
+            source = "simulation_truth"
+        transform = HeldTileTransform(
             position_in_wrist=wrist_rotation.T
-            @ (data.xpos[self.tile_body_id] - data.site_xpos[self.wrist_site_id]),
+            @ (tile_position - data.site_xpos[self.wrist_site_id]),
             rotation_in_wrist=wrist_rotation.T @ tile_rotation,
         )
+        return transform, source
 
     def _move_tile(
         self,
@@ -182,7 +205,12 @@ class FullTileCycle:
             and rack_pick is not None
             and rack_pick.success
             and (
-                self.observer is None or (self.observation is not None and self.observation.success)
+                self.observer is None
+                or (
+                    len(self.observations) >= 2
+                    and all(observation.success for observation in self.observations)
+                    and self.visual_planning_updates == 2
+                )
             )
             and rack_pick.contact_penetration <= 0.003
             and released
@@ -200,6 +228,11 @@ class FullTileCycle:
             rack_place=rack_place,
             rack_pick=rack_pick,
             observation=self.observation,
+            observations=tuple(self.observations),
+            planning_pose_source=(
+                "perception" if self.visual_planning_updates else "simulation_truth"
+            ),
+            visual_planning_updates=self.visual_planning_updates,
             final_tile_position=final_position,
             discard_xy_error=discard_xy_error,
             discard_height_error=discard_height_error,
@@ -223,13 +256,20 @@ class FullTileCycle:
         )
         self.controller = place_primitive.controller
         rack_place = place_primitive.run()
+        if rack_place.planning_pose_source == "perception":
+            self.visual_planning_updates += 1
         if not rack_place.success:
             return self._result(
                 rack_place=rack_place,
                 rack_pick=None,
                 failure_stage="draw_to_rack",
             )
-        if self.observer is not None and (self.observation is None or not self.observation.success):
+        if self.observer is not None and (
+            self.observation is None
+            or not self.observation.success
+            or self.observation.position is None
+            or self.observation.rotation is None
+        ):
             return self._result(
                 rack_place=rack_place,
                 rack_pick=None,
@@ -247,14 +287,41 @@ class FullTileCycle:
                 failure_stage="rack_pick",
             )
 
-        self._phase("discard_transit")
-        transit = self._move_wrist(
-            TRANSIT_WRIST_POSITION,
-            GRASP_WRIST_ROTATION,
-            2.5,
-        )
-        held_transform = self._held_tile_transform()
-        upright_rotation = self.scene.data.xmat[self.tile_body_id].reshape(3, 3).copy()
+        if self.observer is not None:
+            self._phase("rack_observation")
+            transit = self._move_wrist(
+                TRANSIT_WRIST_POSITION,
+                GRASP_WRIST_ROTATION,
+                2.5,
+            )
+            self.controller.hold(0.5)
+            rack_observation = self._observe_tile()
+            if (
+                rack_observation is None
+                or not rack_observation.success
+                or rack_observation.position is None
+                or rack_observation.rotation is None
+            ):
+                return self._result(
+                    rack_place=rack_place,
+                    rack_pick=rack_pick,
+                    failure_stage="rack_perception",
+                    transit_iterations=transit.iterations,
+                )
+            held_transform, held_pose_source = self._held_tile_transform(rack_observation)
+            if held_pose_source == "perception":
+                self.visual_planning_updates += 1
+            upright_rotation = rack_observation.rotation.copy()
+            self._phase("discard_transit")
+        else:
+            self._phase("discard_transit")
+            transit = self._move_wrist(
+                TRANSIT_WRIST_POSITION,
+                GRASP_WRIST_ROTATION,
+                2.5,
+            )
+            held_transform, _ = self._held_tile_transform()
+            upright_rotation = self.scene.data.xmat[self.tile_body_id].reshape(3, 3).copy()
         upright, _, _ = self._move_tile(
             DISCARD_HIGH_TILE_POSITION,
             upright_rotation,

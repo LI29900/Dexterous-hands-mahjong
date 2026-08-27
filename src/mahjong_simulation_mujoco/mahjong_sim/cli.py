@@ -153,6 +153,7 @@ def launch_grasp_viewer() -> int:
 def _print_place_result(result: PlaceResult) -> None:
     print(f"place_success: {result.success}")
     print(f"grasp_success: {result.grasp.success}")
+    print(f"planning_pose_source: {result.planning_pose_source}")
     print(f"observation_bilateral_contact: {result.observation_bilateral_contact}")
     print(
         "observation_tile_position_m: "
@@ -219,6 +220,9 @@ def _print_cycle_result(result: CycleResult) -> None:
     print(f"phases: {','.join(result.phases)}")
     print(f"rack_place_success: {result.rack_place.success}")
     print(f"rack_pick_success: {result.rack_pick is not None and result.rack_pick.success}")
+    print(f"planning_pose_source: {result.planning_pose_source}")
+    print(f"visual_planning_updates: {result.visual_planning_updates}")
+    print(f"observation_count: {len(result.observations)}")
     if result.observation is not None:
         _print_observation(result.observation)
     print(
@@ -343,7 +347,7 @@ def run_cycle_demo(
     result = FullTileCycle(scene, observer=observer).run()
     _print_cycle_result(result)
     if captures:
-        save_debug_overlay(captures[0], perception_output)
+        save_debug_overlay(captures[-1], perception_output)
         print(f"perception_overlay: {perception_output.resolve()}")
     if output is not None:
         save_snapshot(scene, output, camera, width, height)
@@ -369,6 +373,7 @@ def launch_cycle_viewer(tile_class: str | None = None) -> int:
         camera_by_phase = {
             "draw_to_rack": "overview_camera",
             "rack_pick": "rack_camera",
+            "rack_observation": "inspection_camera",
             "discard_transit": "overview_camera",
             "face_up_rotation": "overview_camera",
             "discard_release": "discard_camera",
@@ -407,7 +412,7 @@ def launch_cycle_viewer(tile_class: str | None = None) -> int:
         _print_cycle_result(result)
         if captures:
             perception_output = Path("outputs/perception.png")
-            save_debug_overlay(captures[0], perception_output)
+            save_debug_overlay(captures[-1], perception_output)
             print(f"perception_overlay: {perception_output.resolve()}")
         print("Full-cycle playback finished. Close the MuJoCo window to exit.")
 
