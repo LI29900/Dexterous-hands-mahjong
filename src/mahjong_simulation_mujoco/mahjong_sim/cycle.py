@@ -16,7 +16,7 @@ from mahjong_sim.grasp import (
     set_named_actuators,
     tile_contact_state,
 )
-from mahjong_sim.kinematics import IKError, IKResult, solve_site_pose
+from mahjong_sim.kinematics import IKResult, solve_site_pose_with_retries
 from mahjong_sim.motion import PositionController
 from mahjong_sim.perception import InitialTileObservation, TileObservation
 from mahjong_sim.place import PlaceResult, TileObservePlace, tile_has_hand_contact
@@ -141,34 +141,17 @@ class FullTileCycle:
             raise RuntimeError("Cycle controller is not initialized")
         model = self.scene.model
         data = self.scene.data
-        solution: IKResult | None = None
-        last_error: IKError | None = None
-        # Reachable poses near a singular basin can require stronger damping.
-        # The ordered retries are deterministic and preserve the same target.
         home_seed = data.qpos.copy()
         home_seed[: len(FR3_JOINT_NAMES)] = FR3_HOME_QPOS
-        for initial_qpos in (data.qpos, home_seed):
-            for damping, max_iterations in ((5e-4, 500), (1e-3, 1_500), (5e-3, 1_500)):
-                try:
-                    solution = solve_site_pose(
-                        model,
-                        initial_qpos,
-                        site_name="sharpa/wrist_site",
-                        joint_names=FR3_JOINT_NAMES,
-                        target_position=target_position,
-                        target_rotation=target_rotation,
-                        max_iterations=max_iterations,
-                        damping=damping,
-                    )
-                    break
-                except IKError as error:
-                    last_error = error
-            if solution is not None:
-                break
-        if solution is None:
-            if last_error is None:
-                raise RuntimeError("IK retry loop produced no result or error")
-            raise last_error
+        solution = solve_site_pose_with_retries(
+            model,
+            data.qpos,
+            site_name="sharpa/wrist_site",
+            joint_names=FR3_JOINT_NAMES,
+            target_position=target_position,
+            target_rotation=target_rotation,
+            fallback_qpos=home_seed,
+        )
         target = data.ctrl.copy()
         target[: len(FR3_JOINT_NAMES)] = solution.joint_positions
         self.controller.move_to(target, duration)

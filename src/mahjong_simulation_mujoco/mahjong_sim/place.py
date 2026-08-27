@@ -16,9 +16,15 @@ from mahjong_sim.grasp import (
     set_named_actuators,
     tile_contact_state,
 )
-from mahjong_sim.kinematics import IKResult, solve_site_pose
+from mahjong_sim.kinematics import IKResult, solve_site_pose_with_retries
 from mahjong_sim.perception import InitialTileObservation, TileObservation
-from mahjong_sim.scene import RACK_BASE_TOP, RACK_RAIL_TOP, RACK_SLOT_CENTER, Scene
+from mahjong_sim.scene import (
+    FR3_HOME_QPOS,
+    RACK_BASE_TOP,
+    RACK_RAIL_TOP,
+    RACK_SLOT_CENTER,
+    Scene,
+)
 
 OBSERVATION_WRIST_POSITION = np.array([0.55, -0.10, 0.50], dtype=float)
 PREPLACE_CLEARANCE = 0.10
@@ -83,13 +89,16 @@ class TileObservePlace:
     def _move_wrist(self, target_position: np.ndarray, duration: float) -> IKResult:
         model = self.scene.model
         data = self.scene.data
-        solution = solve_site_pose(
+        home_seed = data.qpos.copy()
+        home_seed[: len(FR3_JOINT_NAMES)] = FR3_HOME_QPOS
+        solution = solve_site_pose_with_retries(
             model,
             data.qpos,
             site_name="sharpa/wrist_site",
             joint_names=FR3_JOINT_NAMES,
             target_position=target_position,
             target_rotation=GRASP_WRIST_ROTATION,
+            fallback_qpos=home_seed,
         )
         target = data.ctrl.copy()
         target[: len(FR3_JOINT_NAMES)] = solution.joint_positions
@@ -122,8 +131,13 @@ class TileObservePlace:
 
         observation_ik = self._move_wrist(OBSERVATION_WRIST_POSITION, 2.5)
         self.controller.hold(0.5)
-        observation_position = data.xpos[self.tile_body_id].copy()
         observation_contact = tile_contact_state(model, data).bilateral
+        if observation_contact:
+            # Restore a small pinch margin before the long transfer to the
+            # rack. The same reinforcement protects the later face-up motion.
+            self.grasp.reinforce_contact(duration=0.12, fraction=0.06)
+            self.controller.hold(0.1)
+        observation_position = data.xpos[self.tile_body_id].copy()
         tile_observation = None
         if self.on_observation is not None:
             tile_observation = self.on_observation()

@@ -128,3 +128,39 @@ def solve_site_pose(
         f"position error={position_norm:.6f} m, "
         f"orientation error={orientation_norm:.6f} rad"
     )
+
+
+def solve_site_pose_with_retries(
+    model: mujoco.MjModel,
+    initial_qpos: np.ndarray,
+    *,
+    site_name: str,
+    joint_names: Sequence[str],
+    target_position: np.ndarray,
+    target_rotation: np.ndarray,
+    fallback_qpos: np.ndarray | None = None,
+) -> IKResult:
+    """Retry a site-pose solve across deterministic damping and seed choices."""
+
+    seeds = [np.asarray(initial_qpos, dtype=float)]
+    if fallback_qpos is not None:
+        seeds.append(np.asarray(fallback_qpos, dtype=float))
+    last_error: IKError | None = None
+    for seed in seeds:
+        for damping, max_iterations in ((5e-4, 500), (1e-3, 1_500), (5e-3, 1_500)):
+            try:
+                return solve_site_pose(
+                    model,
+                    seed,
+                    site_name=site_name,
+                    joint_names=joint_names,
+                    target_position=target_position,
+                    target_rotation=target_rotation,
+                    max_iterations=max_iterations,
+                    damping=damping,
+                )
+            except IKError as error:
+                last_error = error
+    if last_error is None:
+        raise RuntimeError("IK retry loop produced no result or error")
+    raise last_error
