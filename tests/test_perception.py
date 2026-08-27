@@ -4,9 +4,11 @@ import pytest
 from mahjong_sim.config import TileColorThreshold
 from mahjong_sim.perception import (
     RgbdTilePerception,
+    VirtualInitialTilePerception,
     VirtualTilePerception,
     fit_minimum_area_rectangle,
     render_debug_overlay,
+    render_initial_debug_overlay,
 )
 from mahjong_sim.place import TileObservePlace
 from mahjong_sim.scene import build_scene
@@ -57,6 +59,53 @@ def test_minimum_area_rectangle_recovers_tile_face() -> None:
     assert rectangle.length == pytest.approx(length, abs=1e-10)
     assert rectangle.width == pytest.approx(width, abs=1e-10)
     assert abs(rectangle.long_axis @ rotation[:, 0]) == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize(
+    ("x_offset", "y_offset", "yaw_degrees"),
+    [(-0.005, 0.0, -10.0), (0.005, 0.0, 10.0), (0.0, 0.005, 0.0)],
+)
+def test_fixed_rgbd_camera_localizes_initial_tile(
+    x_offset: float,
+    y_offset: float,
+    yaw_degrees: float,
+) -> None:
+    scene = build_scene()
+    tile_joint_id = mujoco.mj_name2id(
+        scene.model,
+        mujoco.mjtObj.mjOBJ_JOINT,
+        "draw_tile_freejoint",
+    )
+    qpos_address = scene.model.jnt_qposadr[tile_joint_id]
+    scene.data.qpos[qpos_address] += x_offset
+    scene.data.qpos[qpos_address + 1] += y_offset
+    half_yaw = np.deg2rad(yaw_degrees) / 2
+    scene.data.qpos[qpos_address + 3 : qpos_address + 7] = [
+        np.cos(half_yaw),
+        0.0,
+        0.0,
+        np.sin(half_yaw),
+    ]
+    mujoco.mj_forward(scene.model, scene.data)
+
+    capture = VirtualInitialTilePerception(scene).observe()
+    observation = capture.observation
+    tile_body_id = mujoco.mj_name2id(
+        scene.model,
+        mujoco.mjtObj.mjOBJ_BODY,
+        "draw_tile",
+    )
+    truth_position = scene.data.xpos[tile_body_id].copy()
+    yaw_error = np.rad2deg(observation.yaw_radians) - yaw_degrees
+
+    assert observation.success
+    assert observation.position == pytest.approx(truth_position, abs=0.001)
+    assert abs(yaw_error) < 2.0
+    assert observation.geometry_rms < 0.001
+    assert observation.confidence > 0.55
+    assert observation.tile_mask_pixels > 8_000
+    assert not hasattr(capture.frame, "segmentation")
+    assert render_initial_debug_overlay(capture).shape == (480, 640, 3)
 
 
 @pytest.mark.parametrize("tile_class", CIRCLE_TILE_CLASSES)

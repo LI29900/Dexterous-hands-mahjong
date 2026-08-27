@@ -2,7 +2,12 @@
 
 ## 输入
 
-固定观察相机 `inspection_camera` 在抓取后的观察位同步渲染：
+感知链路使用两个固定标定的虚拟 RGB-D 视角：
+
+- `initial_tile_camera`：固定外部相机，首抓前定位竖立麻将牌的位置和偏航角。
+- `inspection_camera`：抓取后的牌面观察相机，识别筒子类别并估计完整 6D 位姿。
+
+两者同步渲染：
 
 - 640×480 RGB 彩色图像。
 - 以米为单位的深度图。
@@ -11,6 +16,7 @@
 运行时不请求、不传递 MuJoCo 物体 ID 分割图。`CameraFrame` 接口只包含
 RGB、深度和相机标定信息，可在后续由真机 RGB-D 相机适配器构造。
 `RgbdTilePerception` 不依赖 MuJoCo 场景，`VirtualTilePerception` 只负责从 MuJoCo 采集该通用帧。
+`VirtualInitialTilePerception` 使用同一通用 RGB-D 算法，但初始定位不要求先识别牌面类别。
 
 一筒到九筒的正面使用代码原生的绿/红/蓝钱币环布局。圆环只参与渲染，
 不改变麻将牌的质量或碰撞形状。位姿估计不使用圆环偏移或隐藏编码。
@@ -45,6 +51,7 @@ RGB、深度和相机标定信息，可在后续由真机 RGB-D 相机适配器�
 ## 运行
 
 ```bash
+make perceive-initial
 make perceive
 make perceive TILE_CLASS=five_dots
 make perceive-all
@@ -54,8 +61,8 @@ make perceive-all
 标注图像保存为 `outputs/perception.png`：洋红线为 RGB-D 牌体边界，黄框为 ROI，
 青色圆为钱币环检测，红/绿/蓝线为估计的 X/Y/Z 轴。
 
-`make perceive-all` 会让九种筒子牌依次经历抓取和观察动作，输出
-`outputs/circle-suit-perception.png` 九宫格。`make cycle` 和 `make cycle-view`
+初始定位调试图保存为 `outputs/initial-perception.png`。`make perceive-all` 会让九种筒子牌
+依次经历抓取和观察动作，输出 `outputs/circle-suit-perception.png` 九宫格。`make cycle` 和 `make cycle-view`
 默认调用同一视觉流水线，并可传入 `TILE_CLASS=<牌面名称>`。
 
 ## 当前边界
@@ -63,4 +70,4 @@ make perceive-all
 - 当前 RGB 阈值针对仿真象牙色牌体标定；接入真机后需根据相机曝光、白平衡和实体牌颜色重新标定。
 - 当桌面上同时出现多张象牙色物体时，需要从“最大连通域”扩展到多目标检测。
 - 当前已覆盖全部九种筒子牌；万子、条子和字牌尚未建模。
-- 完整循环的入架、运输、翻牌和弃牌规划已使用两次视觉位姿；最初桌面抓取仍使用已知初始位姿。
+- 完整循环的首抓、入架、运输、翻牌和弃牌规划已使用三次 RGB-D 位姿更新；牌架再抓取按标定槽中心规划。

@@ -17,7 +17,7 @@ from mahjong_sim.grasp import (
     tile_contact_state,
 )
 from mahjong_sim.kinematics import IKResult, solve_site_pose
-from mahjong_sim.perception import TileObservation
+from mahjong_sim.perception import InitialTileObservation, TileObservation
 from mahjong_sim.scene import RACK_BASE_TOP, RACK_RAIL_TOP, RACK_SLOT_CENTER, Scene
 
 OBSERVATION_WRIST_POSITION = np.array([0.55, -0.10, 0.50], dtype=float)
@@ -65,9 +65,14 @@ class TileObservePlace:
         *,
         after_step: Callable[[], None] | None = None,
         on_observation: Callable[[], TileObservation | None] | None = None,
+        initial_observer: Callable[[], InitialTileObservation] | None = None,
     ) -> None:
         self.scene = scene
-        self.grasp = SingleTileGrasp(scene, after_step=after_step)
+        self.grasp = SingleTileGrasp(
+            scene,
+            after_step=after_step,
+            initial_observer=initial_observer,
+        )
         self.controller = self.grasp.controller
         self.on_observation = on_observation
         self.tile_body_id = mujoco.mj_name2id(scene.model, mujoco.mjtObj.mjOBJ_BODY, "draw_tile")

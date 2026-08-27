@@ -126,6 +126,21 @@ def _add_environment(spec: mujoco.MjSpec, config: SimulationConfig, tile_class: 
         quat=[1.0, 0.0, 0.0, 0.0],
         fovy=48.0,
     )
+    # Fixed external RGB-D view of the draw area. Unlike a target-body camera,
+    # its calibrated extrinsics do not change when the tile moves.
+    world.add_camera(
+        name="initial_tile_camera",
+        pos=[0.95, 0.0, 0.13],
+        xyaxes=[
+            0.0,
+            1.0,
+            0.0,
+            -0.24359690,
+            0.0,
+            0.96987656,
+        ],
+        fovy=20.0,
+    )
     world.add_camera(
         name="overview_camera",
         pos=[1.15, -1.0, 0.9],

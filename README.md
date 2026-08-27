@@ -11,8 +11,8 @@
 - `tools/`：数据处理、标定和开发辅助脚本
 - `datasets/`：视觉及仿真数据，默认不提交大文件
 
-项目当前已完成 FR3 + Sharpa Wave 右手场景、一筒到九筒虚拟 RGB-D 识别，
-以及单牌“抓取—观察—入架—再抓取—牌面朝上弃牌”闭环。
+项目当前已完成 FR3 + Sharpa Wave 右手场景、固定 RGB-D 相机引导首抓、
+一筒到九筒牌面识别，以及单牌“抓取—观察—入架—再抓取—牌面朝上弃牌”闭环。
 
 当前第一版配置为 Franka Research 3 + Sharpa Wave 右手，需求基线见
 `docs/mvp_requirements.md`，机器可读参数见 `config/mvp.yaml`。
@@ -45,6 +45,8 @@ make snapshot
 make grasp
 ```
 
+该命令默认先由固定外部 RGB-D 相机估计初始牌位置和偏航角，再生成首抓轨迹。
+
 在交互式 MuJoCo 窗口实时观看完整抓取过程：
 
 ```bash
@@ -65,7 +67,13 @@ make place-view
 
 窗口会先用全局视角播放，完成后自动切换到牌架特写。
 
-从固定观察相机获取 RGB 和深度，不使用 MuJoCo 真值分割，
+单独检查首抓前的固定相机定位：
+
+```bash
+make perceive-initial
+```
+
+标注结果写入 `outputs/initial-perception.png`。从手持观察相机获取 RGB 和深度，不使用 MuJoCo 真值分割，
 识别三筒并估计 6D 位姿：
 
 ```bash
@@ -89,8 +97,9 @@ make perceive-all
 make cycle
 ```
 
-`make cycle` 默认执行两次 RGB-D 观测：首次位姿驱动入架规划，牌架再抓取后的
-第二次位姿驱动弃牌和翻牌规划。任一观测失败都不会继续后续动作。
+`make cycle` 默认执行三次 RGB-D 观测：固定相机位姿驱动首抓；抓起后的首次手持位姿
+驱动入架；牌架再抓取后的第二次手持位姿驱动弃牌和翻牌。任一必要观测失败都不会继续
+不安全的后续动作。
 
 在 MuJoCo 窗口中实时观看，视角会根据牌架取牌和弃牌阶段自动切换：
 

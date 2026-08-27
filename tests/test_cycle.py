@@ -4,7 +4,12 @@ import numpy as np
 import pytest
 from mahjong_sim.config import load_config
 from mahjong_sim.cycle import FullTileCycle
-from mahjong_sim.perception import TileObservation, VirtualTilePerception
+from mahjong_sim.perception import (
+    InitialTileObservation,
+    TileObservation,
+    VirtualInitialTilePerception,
+    VirtualTilePerception,
+)
 from mahjong_sim.scene import DISCARD_CENTER, build_scene
 
 
@@ -35,18 +40,21 @@ def test_complete_tile_cycle_discards_face_up() -> None:
     assert result.observations == ()
 
 
-def test_complete_cycle_uses_two_visual_planning_updates() -> None:
+def test_complete_cycle_uses_three_visual_planning_updates() -> None:
     scene = build_scene(tile_class="nine_dots")
     pipeline = VirtualTilePerception(scene)
+    initial_pipeline = VirtualInitialTilePerception(scene)
 
     result = FullTileCycle(
         scene,
         observer=lambda: pipeline.observe().observation,
+        initial_observer=lambda: initial_pipeline.observe().observation,
     ).run()
 
     assert result.success
     assert result.failure_stage is None
     assert result.phases == (
+        "initial_observation",
         "draw_to_rack",
         "rack_pick",
         "rack_observation",
@@ -56,11 +64,40 @@ def test_complete_cycle_uses_two_visual_planning_updates() -> None:
         "complete",
     )
     assert result.planning_pose_source == "perception"
-    assert result.visual_planning_updates == 2
+    assert result.visual_planning_updates == 3
+    assert result.initial_observation is not None
+    assert result.initial_observation.success
+    assert result.rack_place.grasp.planning_pose_source == "perception"
     assert len(result.observations) == 2
     assert all(observation.success for observation in result.observations)
     assert result.observations[-1].tile_class == "nine_dots"
     assert result.discard_xy_error < 0.015
+
+
+def test_cycle_stops_before_motion_when_initial_localization_fails() -> None:
+    failed_observation = InitialTileObservation(
+        success=False,
+        position=None,
+        rotation=None,
+        yaw_radians=None,
+        geometry_rms=float("inf"),
+        confidence=0.0,
+        tile_mask_pixels=0,
+        tile_bbox_xyxy=None,
+    )
+
+    result = FullTileCycle(
+        build_scene(),
+        initial_observer=lambda: failed_observation,
+    ).run()
+
+    assert not result.success
+    assert result.failure_stage == "initial_perception"
+    assert result.phases == ("initial_observation", "draw_to_rack")
+    assert not result.rack_place.grasp.success
+    assert result.rack_place.grasp.planning_pose_source == "perception_failed"
+    assert result.rack_pick is None
+    assert result.visual_planning_updates == 0
 
 
 @pytest.mark.parametrize("mass", [0.0075, 0.009])

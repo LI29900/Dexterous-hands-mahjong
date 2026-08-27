@@ -51,6 +51,29 @@ class PerceptionCapture:
 
 
 @dataclass(frozen=True)
+class InitialTileObservation:
+    """Pose of one upright draw tile before the hand approaches it."""
+
+    success: bool
+    position: np.ndarray | None
+    rotation: np.ndarray | None
+    yaw_radians: float | None
+    geometry_rms: float
+    confidence: float
+    tile_mask_pixels: int
+    tile_bbox_xyxy: tuple[int, int, int, int] | None
+
+
+@dataclass(frozen=True)
+class InitialPerceptionCapture:
+    """Raw fixed-camera frame and its initial draw-tile localization."""
+
+    frame: CameraFrame
+    tile_mask: np.ndarray
+    observation: InitialTileObservation
+
+
+@dataclass(frozen=True)
 class MinimumAreaRectangle:
     """Two-dimensional oriented rectangle fit."""
 
@@ -404,6 +427,103 @@ class RgbdTilePerception:
         )
         return PerceptionCapture(frame=frame, tile_mask=tile_mask, observation=observation)
 
+    def analyze_initial_frame(self, frame: CameraFrame) -> InitialPerceptionCapture:
+        """Localize an upright tile without requiring its circle face to be classified."""
+
+        if frame.rgb.shape != (self.height, self.width, 3):
+            raise ValueError(
+                f"RGB frame shape must be {(self.height, self.width, 3)}, got {frame.rgb.shape}"
+            )
+        if frame.depth.shape != (self.height, self.width):
+            raise ValueError(
+                f"Depth frame shape must be {(self.height, self.width)}, got {frame.depth.shape}"
+            )
+        tile_mask = self.detect_tile_mask(frame)
+        y_positions, x_positions = np.nonzero(tile_mask)
+        tile_pixels = int(tile_mask.sum())
+        bbox = None
+        if tile_pixels:
+            bbox = (
+                int(x_positions.min()),
+                int(y_positions.min()),
+                int(x_positions.max()),
+                int(y_positions.max()),
+            )
+
+        position: np.ndarray | None = None
+        rotation: np.ndarray | None = None
+        yaw_radians: float | None = None
+        geometry_rms = float("inf")
+        if tile_pixels >= self.tile_color_threshold.minimum_component_area:
+            face_points = self._unproject_tile(frame, tile_mask)
+            position, rotation, geometry_rms = estimate_box_pose(
+                face_points,
+                camera_position=frame.camera_position,
+                tile_length=self.tile_length,
+                tile_width=self.tile_width,
+                tile_height=self.tile_height,
+            )
+            yaw_radians = float(np.arctan2(rotation[1, 0], rotation[0, 0]))
+
+        maximum_geometry_rms = 0.002
+        success = bool(
+            position is not None
+            and rotation is not None
+            and yaw_radians is not None
+            and geometry_rms <= maximum_geometry_rms
+        )
+        confidence = 0.0
+        if success:
+            pixel_confidence = min(1.0, tile_pixels / 8_000)
+            geometry_confidence = max(0.0, 1 - geometry_rms / maximum_geometry_rms)
+            confidence = pixel_confidence * geometry_confidence
+        observation = InitialTileObservation(
+            success=success,
+            position=position,
+            rotation=rotation,
+            yaw_radians=yaw_radians,
+            geometry_rms=geometry_rms,
+            confidence=float(confidence),
+            tile_mask_pixels=tile_pixels,
+            tile_bbox_xyxy=bbox,
+        )
+        return InitialPerceptionCapture(
+            frame=frame,
+            tile_mask=tile_mask,
+            observation=observation,
+        )
+
+
+def _capture_virtual_rgbd_frame(
+    scene: Scene,
+    *,
+    camera_name: str,
+    camera_id: int,
+    width: int,
+    height: int,
+) -> CameraFrame:
+    """Render one synchronized simulator frame with real-camera-shaped calibration data."""
+
+    model = scene.model
+    data = scene.data
+    renderer = mujoco.Renderer(model, height=height, width=width)
+    try:
+        renderer.update_scene(data, camera=camera_name)
+        rgb = renderer.render().copy()
+        renderer.enable_depth_rendering()
+        depth = renderer.render().copy()
+        renderer.disable_depth_rendering()
+    finally:
+        renderer.close()
+    return CameraFrame(
+        rgb=rgb,
+        depth=depth,
+        camera_name=camera_name,
+        camera_position=data.cam_xpos[camera_id].copy(),
+        camera_rotation=data.cam_xmat[camera_id].reshape(3, 3).copy(),
+        vertical_fov_degrees=float(model.cam_fovy[camera_id]),
+    )
+
 
 class VirtualTilePerception(RgbdTilePerception):
     """MuJoCo RGB-D frame source connected to the generic perception pipeline."""
@@ -439,30 +559,64 @@ class VirtualTilePerception(RgbdTilePerception):
     def capture_frame(self) -> CameraFrame:
         """Render synchronized RGB and metric depth without simulator labels."""
 
-        model = self.scene.model
-        data = self.scene.data
-        renderer = mujoco.Renderer(model, height=self.height, width=self.width)
-        try:
-            renderer.update_scene(data, camera=self.camera_name)
-            rgb = renderer.render().copy()
-            renderer.enable_depth_rendering()
-            depth = renderer.render().copy()
-            renderer.disable_depth_rendering()
-        finally:
-            renderer.close()
-        return CameraFrame(
-            rgb=rgb,
-            depth=depth,
+        return _capture_virtual_rgbd_frame(
+            self.scene,
             camera_name=self.camera_name,
-            camera_position=data.cam_xpos[self.camera_id].copy(),
-            camera_rotation=data.cam_xmat[self.camera_id].reshape(3, 3).copy(),
-            vertical_fov_degrees=float(model.cam_fovy[self.camera_id]),
+            camera_id=self.camera_id,
+            width=self.width,
+            height=self.height,
         )
 
     def observe(self) -> PerceptionCapture:
         """Capture, classify, and estimate the visible tile's world-frame pose."""
 
         return self.analyze_frame(self.capture_frame())
+
+
+class VirtualInitialTilePerception(RgbdTilePerception):
+    """Fixed-extrinsic MuJoCo RGB-D source for the first tabletop grasp."""
+
+    def __init__(
+        self,
+        scene: Scene,
+        *,
+        camera_name: str | None = None,
+        width: int | None = None,
+        height: int | None = None,
+        tile_color_threshold: TileColorThreshold | None = None,
+    ) -> None:
+        camera_name = camera_name or scene.config.perception.initial_camera_name
+        width = scene.config.perception.image_width if width is None else width
+        height = scene.config.perception.image_height if height is None else height
+        super().__init__(
+            width=width,
+            height=height,
+            tile_length=scene.config.tile.length,
+            tile_width=scene.config.tile.width,
+            tile_height=scene.config.tile.height,
+            tile_color_threshold=(
+                tile_color_threshold or scene.config.perception.tile_color_threshold
+            ),
+        )
+        self.scene = scene
+        self.camera_name = camera_name
+        self.camera_id = mujoco.mj_name2id(scene.model, mujoco.mjtObj.mjOBJ_CAMERA, camera_name)
+        if self.camera_id < 0:
+            raise KeyError(f"Camera not found: {camera_name}")
+
+    def capture_frame(self) -> CameraFrame:
+        return _capture_virtual_rgbd_frame(
+            self.scene,
+            camera_name=self.camera_name,
+            camera_id=self.camera_id,
+            width=self.width,
+            height=self.height,
+        )
+
+    def observe(self) -> InitialPerceptionCapture:
+        """Capture and localize the upright draw tile before approach."""
+
+        return self.analyze_initial_frame(self.capture_frame())
 
 
 def _project_world_point(frame: CameraFrame, point: np.ndarray) -> tuple[float, float]:
@@ -521,3 +675,44 @@ def save_debug_overlay(capture: PerceptionCapture, output: Path) -> None:
 
     output.parent.mkdir(parents=True, exist_ok=True)
     Image.fromarray(render_debug_overlay(capture)).save(output)
+
+
+def render_initial_debug_overlay(capture: InitialPerceptionCapture) -> np.ndarray:
+    """Draw the initial tile mask, ROI, pose axes, and grasp-localization confidence."""
+
+    observation = capture.observation
+    annotated_rgb = capture.frame.rgb.copy()
+    mask = capture.tile_mask
+    interior = np.zeros(mask.shape, dtype=bool)
+    interior[1:-1, 1:-1] = (
+        mask[1:-1, 1:-1] & mask[:-2, 1:-1] & mask[2:, 1:-1] & mask[1:-1, :-2] & mask[1:-1, 2:]
+    )
+    annotated_rgb[mask & ~interior] = (255, 0, 255)
+    image = Image.fromarray(annotated_rgb)
+    draw = ImageDraw.Draw(image)
+    if observation.tile_bbox_xyxy is not None:
+        draw.rectangle(observation.tile_bbox_xyxy, outline=(255, 220, 0), width=2)
+    if observation.position is not None and observation.rotation is not None:
+        origin = _project_world_point(capture.frame, observation.position)
+        for axis, color in enumerate(((255, 0, 0), (0, 255, 0), (0, 128, 255))):
+            endpoint = observation.position + 0.035 * observation.rotation[:, axis]
+            draw.line((origin, _project_world_point(capture.frame, endpoint)), fill=color, width=3)
+    yaw_degrees = (
+        "n/a"
+        if observation.yaw_radians is None
+        else f"{np.rad2deg(observation.yaw_radians):.2f}deg"
+    )
+    label = (
+        f"initial_pose={observation.success} yaw={yaw_degrees} "
+        f"confidence={observation.confidence:.3f}"
+    )
+    draw.rectangle((8, 8, 8 + 7 * len(label), 28), fill=(0, 0, 0))
+    draw.text((12, 12), label, fill=(255, 255, 255))
+    return np.asarray(image).copy()
+
+
+def save_initial_debug_overlay(capture: InitialPerceptionCapture, output: Path) -> None:
+    """Save an annotated fixed-camera localization frame."""
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(render_initial_debug_overlay(capture)).save(output)

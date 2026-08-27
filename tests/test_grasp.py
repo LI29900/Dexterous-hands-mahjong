@@ -5,6 +5,7 @@ import mujoco
 import pytest
 from mahjong_sim.config import load_config
 from mahjong_sim.grasp import SingleTileGrasp
+from mahjong_sim.perception import VirtualInitialTilePerception
 from mahjong_sim.scene import build_scene
 
 
@@ -72,4 +73,31 @@ def test_grasp_tolerates_small_tile_yaw(yaw_degrees: float) -> None:
     result = SingleTileGrasp(scene).run()
 
     assert result.success
+    assert result.lift_delta >= 0.05
+
+
+def test_grasp_uses_fixed_camera_pose_for_offset_and_yaw() -> None:
+    scene = build_scene()
+    joint_id = mujoco.mj_name2id(scene.model, mujoco.mjtObj.mjOBJ_JOINT, "draw_tile_freejoint")
+    qpos_address = scene.model.jnt_qposadr[joint_id]
+    scene.data.qpos[qpos_address] += 0.005
+    half_yaw = radians(10.0) / 2
+    scene.data.qpos[qpos_address + 3 : qpos_address + 7] = [
+        cos(half_yaw),
+        0.0,
+        0.0,
+        sin(half_yaw),
+    ]
+    mujoco.mj_forward(scene.model, scene.data)
+    pipeline = VirtualInitialTilePerception(scene)
+
+    result = SingleTileGrasp(
+        scene,
+        initial_observer=lambda: pipeline.observe().observation,
+    ).run()
+
+    assert result.success
+    assert result.planning_pose_source == "perception"
+    assert result.initial_observation is not None
+    assert result.initial_observation.success
     assert result.lift_delta >= 0.05

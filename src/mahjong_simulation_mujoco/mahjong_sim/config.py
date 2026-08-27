@@ -71,6 +71,7 @@ class PerceptionConfig:
     """Fixed virtual-camera and RGB detector configuration."""
 
     camera_name: str
+    initial_camera_name: str
     image_width: int
     image_height: int
     tile_color_threshold: TileColorThreshold
@@ -78,6 +79,8 @@ class PerceptionConfig:
     def validate(self) -> None:
         if not self.camera_name:
             raise ValueError("Perception camera_name cannot be empty")
+        if not self.initial_camera_name:
+            raise ValueError("Perception initial_camera_name cannot be empty")
         if self.image_width <= 0 or self.image_height <= 0:
             raise ValueError("Perception image dimensions must be positive")
         self.tile_color_threshold.validate()
@@ -142,6 +145,7 @@ def load_config(path: Path = CONFIG_PATH) -> SimulationConfig:
     )
     perception = PerceptionConfig(
         camera_name=str(_required(perception_raw, "camera_name", path)),
+        initial_camera_name=str(_required(perception_raw, "initial_camera_name", path)),
         image_width=int(_required(perception_raw, "image_width", path)),
         image_height=int(_required(perception_raw, "image_height", path)),
         tile_color_threshold=tile_color_threshold,

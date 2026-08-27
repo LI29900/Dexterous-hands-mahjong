@@ -8,6 +8,7 @@ import numpy as np
 
 from mahjong_sim.kinematics import IKResult, solve_site_pose
 from mahjong_sim.motion import PositionController, quintic_smoothstep
+from mahjong_sim.perception import InitialTileObservation
 from mahjong_sim.scene import Scene
 
 FR3_JOINT_NAMES = tuple(f"fr3_joint{index}" for index in range(1, 8))
@@ -102,6 +103,8 @@ class GraspResult:
     closure_fraction: float
     pregrasp_ik_iterations: int
     grasp_ik_iterations: int
+    planning_pose_source: str
+    initial_observation: InitialTileObservation | None
 
 
 def set_named_actuators(
@@ -143,19 +146,53 @@ def tile_contact_state(model: mujoco.MjModel, data: mujoco.MjData) -> TileContac
 class SingleTileGrasp:
     """Plan and execute one deterministic thumb-index tile grasp."""
 
-    def __init__(self, scene: Scene, *, after_step: Callable[[], None] | None = None) -> None:
+    def __init__(
+        self,
+        scene: Scene,
+        *,
+        after_step: Callable[[], None] | None = None,
+        initial_observer: Callable[[], InitialTileObservation] | None = None,
+        configured_tile_position: np.ndarray | None = None,
+        configured_tile_yaw_radians: float = 0.0,
+    ) -> None:
+        if initial_observer is not None and configured_tile_position is not None:
+            raise ValueError("initial_observer and configured_tile_position are mutually exclusive")
         self.scene = scene
         self.controller = PositionController(scene.model, scene.data, after_step=after_step)
+        self.initial_observer = initial_observer
+        self.configured_tile_position = configured_tile_position
+        self.configured_tile_yaw_radians = configured_tile_yaw_radians
         self.tile_body_id = mujoco.mj_name2id(scene.model, mujoco.mjtObj.mjOBJ_BODY, "draw_tile")
 
-    def plan(self) -> GraspPlan:
+    def plan(
+        self,
+        *,
+        tile_position: np.ndarray | None = None,
+        tile_yaw_radians: float | None = None,
+    ) -> GraspPlan:
         model = self.scene.model
         data = self.scene.data
-        tile_position = data.xpos[self.tile_body_id].copy()
+        if tile_position is None:
+            tile_position = data.xpos[self.tile_body_id].copy()
+        else:
+            tile_position = np.asarray(tile_position, dtype=float)
+            if tile_position.shape != (3,) or not np.all(np.isfinite(tile_position)):
+                raise ValueError("tile_position must contain three finite values")
+        yaw = 0.0 if tile_yaw_radians is None else float(tile_yaw_radians)
+        if not np.isfinite(yaw):
+            raise ValueError("tile_yaw_radians must be finite")
+        yaw_rotation = np.array(
+            [
+                [np.cos(yaw), -np.sin(yaw), 0.0],
+                [np.sin(yaw), np.cos(yaw), 0.0],
+                [0.0, 0.0, 1.0],
+            ]
+        )
+        wrist_rotation = yaw_rotation @ GRASP_WRIST_ROTATION
         grasp_point = tile_position.copy()
         grasp_point[2] += self.scene.config.tile.length / 4
 
-        wrist_grasp = grasp_point - GRASP_WRIST_ROTATION @ PINCH_MIDPOINT_HAND
+        wrist_grasp = grasp_point - wrist_rotation @ PINCH_MIDPOINT_HAND
         wrist_pregrasp = wrist_grasp + np.array([0.0, 0.0, 0.08])
         pregrasp = solve_site_pose(
             model,
@@ -163,7 +200,7 @@ class SingleTileGrasp:
             site_name="sharpa/wrist_site",
             joint_names=FR3_JOINT_NAMES,
             target_position=wrist_pregrasp,
-            target_rotation=GRASP_WRIST_ROTATION,
+            target_rotation=wrist_rotation,
         )
 
         grasp_initial = data.qpos.copy()
@@ -174,7 +211,7 @@ class SingleTileGrasp:
             site_name="sharpa/wrist_site",
             joint_names=FR3_JOINT_NAMES,
             target_position=wrist_grasp,
-            target_rotation=GRASP_WRIST_ROTATION,
+            target_rotation=wrist_rotation,
         )
         return GraspPlan(pregrasp=pregrasp, grasp=grasp, grasp_point=grasp_point)
 
@@ -224,7 +261,41 @@ class SingleTileGrasp:
         model = self.scene.model
         data = self.scene.data
         tile_start_height = float(data.xpos[self.tile_body_id, 2])
-        plan = self.plan()
+        initial_observation = None
+        planning_pose_source = "simulation_truth"
+        if self.initial_observer is not None:
+            initial_observation = self.initial_observer()
+            if (
+                not initial_observation.success
+                or initial_observation.position is None
+                or initial_observation.yaw_radians is None
+            ):
+                return GraspResult(
+                    success=False,
+                    tile_start_height=tile_start_height,
+                    tile_final_height=tile_start_height,
+                    lift_delta=0.0,
+                    bilateral_contact=False,
+                    contact_penetration=0.0,
+                    closure_fraction=0.0,
+                    pregrasp_ik_iterations=0,
+                    grasp_ik_iterations=0,
+                    planning_pose_source="perception_failed",
+                    initial_observation=initial_observation,
+                )
+            planning_pose_source = "perception"
+            plan = self.plan(
+                tile_position=initial_observation.position,
+                tile_yaw_radians=initial_observation.yaw_radians,
+            )
+        elif self.configured_tile_position is not None:
+            planning_pose_source = "configured_target"
+            plan = self.plan(
+                tile_position=self.configured_tile_position,
+                tile_yaw_radians=self.configured_tile_yaw_radians,
+            )
+        else:
+            plan = self.plan()
 
         target = data.ctrl.copy()
         set_named_actuators(model, target, HAND_ACTUATOR_NAMES, HAND_PREPARE_QPOS)
@@ -259,4 +330,6 @@ class SingleTileGrasp:
             closure_fraction=closure_fraction,
             pregrasp_ik_iterations=plan.pregrasp.iterations,
             grasp_ik_iterations=plan.grasp.iterations,
+            planning_pose_source=planning_pose_source,
+            initial_observation=initial_observation,
         )

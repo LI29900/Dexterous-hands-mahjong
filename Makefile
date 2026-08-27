@@ -1,4 +1,4 @@
-.PHONY: setup check test lint format sim snapshot grasp grasp-view place place-view perceive perceive-all cycle cycle-view
+.PHONY: setup check test lint format sim snapshot grasp grasp-view place place-view perceive perceive-initial perceive-all cycle cycle-view
 
 PYTHON := .venv/bin/python
 TILE_CLASS ?= three_dots
@@ -43,6 +43,9 @@ place-view:
 
 perceive:
 	MUJOCO_GL=egl .venv/bin/mahjong-sim perceive --tile-class $(TILE_CLASS)
+
+perceive-initial:
+	MUJOCO_GL=egl .venv/bin/mahjong-sim perceive-initial
 
 perceive-all:
 	MUJOCO_GL=egl .venv/bin/mahjong-sim perceive-all

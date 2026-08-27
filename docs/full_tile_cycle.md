@@ -2,19 +2,22 @@
 
 ## 当前能力
 
-完整循环把已验证的单牌抓取和入架原语串联为七个可诊断阶段：
+完整循环把已验证的单牌抓取和入架原语串联为八个可诊断阶段：
 
-1. `draw_to_rack`：从桌面抓取，经过固定观察位后放入牌架。
-2. `rack_pick`：张手返回牌架，从 4 mm 低定位轨之间重新捏取。
-3. `rack_observation`：将再抓取的牌移到观察位，重新估计手腕—牌体相对位姿。
-4. `discard_transit`：根据第二次视觉位姿移动到弃牌区上方。
-5. `face_up_rotation`：在牌中心高 300 mm 处转动手腕，使牌面朝上。
-6. `discard_release`：下降到 60 mm 释放高度，张手后靠重力落入弃牌区。
-7. `complete`：手部向上撤离 120 mm，核验位置、高度、牌面方向和碰撞。
+1. `initial_observation`：固定外部 RGB-D 相机估计桌面竖立牌的位置和偏航角。
+2. `draw_to_rack`：用初始视觉位姿抓取，经手持观察位后放入牌架。
+3. `rack_pick`：按标定的牌架槽中心，从 4 mm 低定位轨之间重新捏取。
+4. `rack_observation`：将再抓取的牌移到观察位，重新估计手腕—牌体相对位姿。
+5. `discard_transit`：根据第二次手持视觉位姿移动到弃牌区上方。
+6. `face_up_rotation`：在牌中心高 300 mm 处转动手腕，使牌面朝上。
+7. `discard_release`：下降到 60 mm 释放高度，张手后靠重力落入弃牌区。
+8. `complete`：手部向上撤离 120 mm，核验位置、高度、牌面方向和碰撞。
 
-首次观测估计牌体相对手腕的位置偏移，直接反算入架手腕目标。牌架再抓取后，
+固定相机观测直接生成首抓位置和绕竖直轴方向。抓起后的首次观测估计牌体相对手腕的
+位置偏移，直接反算入架手腕目标。牌架再抓取后，
 第二次观测同时恢复相对位置和旋转，直接生成运输、翻牌和弃牌手腕目标。
-默认带视觉循环中，仿真真值仅用于最终误差和碰撞评分。首次识别失败时，循环在牌已安全入架后停止；
+牌架再抓取使用标定槽中心而不是牌体真值。默认带视觉循环中，仿真真值仅用于结果和碰撞评分。
+初始定位失败时不开始机械臂动作；首次手持识别失败时，循环在牌已安全入架后停止；
 第二次识别失败时，机械手在观察位保持牌，不执行弃牌。
 
 ## 验收条件
@@ -41,8 +44,9 @@ make cycle
 make cycle-view
 ```
 
-默认终端输出 `planning_pose_source: perception`、`visual_planning_updates: 2`，
-并保存第二次观测的 `outputs/perception.png` 调试图。仅执行动力学验证：
+默认终端输出 `planning_pose_source: perception`、`visual_planning_updates: 3`，
+并保存初始定位 `outputs/initial-perception.png` 和第二次手持观测
+`outputs/perception.png`。仅执行动力学验证：
 
 ```bash
 MUJOCO_GL=egl .venv/bin/mahjong-sim cycle --no-render --no-perception
@@ -50,6 +54,5 @@ MUJOCO_GL=egl .venv/bin/mahjong-sim cycle --no-render --no-perception
 
 ## 尚未接入
 
-- 牌墙及多张牌的选择。
-- 最初从桌面抓取仍使用已知单牌初始位姿，尚未由顶置相机检测驱动。
+- 多张牌、牌墙遮挡及目标选择。
 - 随机接触摩擦、控制延迟和失败自动恢复。

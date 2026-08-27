@@ -17,9 +17,9 @@ from mahjong_sim.grasp import (
 )
 from mahjong_sim.kinematics import IKResult, solve_site_pose
 from mahjong_sim.motion import PositionController
-from mahjong_sim.perception import TileObservation
+from mahjong_sim.perception import InitialTileObservation, TileObservation
 from mahjong_sim.place import PlaceResult, TileObservePlace, tile_has_hand_contact
-from mahjong_sim.scene import DISCARD_CENTER, Scene
+from mahjong_sim.scene import DISCARD_CENTER, RACK_BASE_TOP, RACK_SLOT_CENTER, Scene
 
 TRANSIT_WRIST_POSITION = np.array([0.55, -0.10, 0.50], dtype=float)
 DISCARD_HIGH_TILE_POSITION = np.array([DISCARD_CENTER[0], DISCARD_CENTER[1], 0.30])
@@ -51,6 +51,7 @@ class CycleResult:
     phases: tuple[str, ...]
     rack_place: PlaceResult
     rack_pick: GraspResult | None
+    initial_observation: InitialTileObservation | None
     observation: TileObservation | None
     observations: tuple[TileObservation, ...]
     planning_pose_source: str
@@ -77,11 +78,13 @@ class FullTileCycle:
         after_step: Callable[[], None] | None = None,
         on_phase: Callable[[str], None] | None = None,
         observer: Callable[[], TileObservation] | None = None,
+        initial_observer: Callable[[], InitialTileObservation] | None = None,
     ) -> None:
         self.scene = scene
         self.external_after_step = after_step
         self.on_phase = on_phase
         self.observer = observer
+        self.initial_observer = initial_observer
         self.observation: TileObservation | None = None
         self.observations: list[TileObservation] = []
         self.visual_planning_updates = 0
@@ -200,18 +203,32 @@ class FullTileCycle:
         discard_height_error = abs(float(final_position[2] - expected_height))
         face_up_score = float(data.xmat[self.tile_body_id].reshape(3, 3)[2, 0])
         released = not tile_has_hand_contact(model, data)
+        initial_observation = rack_place.grasp.initial_observation
+        initial_visual_ok = bool(
+            self.initial_observer is None
+            or (
+                initial_observation is not None
+                and initial_observation.success
+                and rack_place.grasp.planning_pose_source == "perception"
+            )
+        )
+        held_visual_ok = bool(
+            self.observer is None
+            or (
+                len(self.observations) >= 2
+                and all(observation.success for observation in self.observations)
+            )
+        )
+        expected_visual_updates = int(self.initial_observer is not None) + 2 * int(
+            self.observer is not None
+        )
         accepted = bool(
             rack_place.success
             and rack_pick is not None
             and rack_pick.success
-            and (
-                self.observer is None
-                or (
-                    len(self.observations) >= 2
-                    and all(observation.success for observation in self.observations)
-                    and self.visual_planning_updates == 2
-                )
-            )
+            and initial_visual_ok
+            and held_visual_ok
+            and self.visual_planning_updates == expected_visual_updates
             and rack_pick.contact_penetration <= 0.003
             and released
             and discard_xy_error <= 0.015
@@ -227,6 +244,7 @@ class FullTileCycle:
             phases=tuple(self.phases),
             rack_place=rack_place,
             rack_pick=rack_pick,
+            initial_observation=initial_observation,
             observation=self.observation,
             observations=tuple(self.observations),
             planning_pose_source=(
@@ -248,21 +266,30 @@ class FullTileCycle:
     def run(self) -> CycleResult:
         """Execute and validate one complete single-tile task."""
 
+        if self.initial_observer is not None:
+            self._phase("initial_observation")
         self._phase("draw_to_rack")
         place_primitive = TileObservePlace(
             self.scene,
             after_step=self._after_step,
             on_observation=self._observe_tile if self.observer is not None else None,
+            initial_observer=self.initial_observer,
         )
         self.controller = place_primitive.controller
         rack_place = place_primitive.run()
         if rack_place.planning_pose_source == "perception":
             self.visual_planning_updates += 1
+        if rack_place.grasp.planning_pose_source == "perception":
+            self.visual_planning_updates += 1
         if not rack_place.success:
             return self._result(
                 rack_place=rack_place,
                 rack_pick=None,
-                failure_stage="draw_to_rack",
+                failure_stage=(
+                    "initial_perception"
+                    if rack_place.grasp.planning_pose_source == "perception_failed"
+                    else "draw_to_rack"
+                ),
             )
         if self.observer is not None and (
             self.observation is None
@@ -277,7 +304,18 @@ class FullTileCycle:
             )
 
         self._phase("rack_pick")
-        rack_grasp = SingleTileGrasp(self.scene, after_step=self._after_step)
+        rack_tile_position = np.array(
+            [
+                RACK_SLOT_CENTER[0],
+                RACK_SLOT_CENTER[1],
+                RACK_BASE_TOP + self.scene.config.tile.length / 2,
+            ]
+        )
+        rack_grasp = SingleTileGrasp(
+            self.scene,
+            after_step=self._after_step,
+            configured_tile_position=rack_tile_position,
+        )
         self.controller = rack_grasp.controller
         rack_pick = rack_grasp.run()
         if not rack_pick.success:

@@ -12,11 +12,15 @@ from PIL import Image
 from mahjong_sim.cycle import CycleResult, FullTileCycle
 from mahjong_sim.grasp import SingleTileGrasp
 from mahjong_sim.perception import (
+    InitialPerceptionCapture,
+    InitialTileObservation,
     PerceptionCapture,
     TileObservation,
+    VirtualInitialTilePerception,
     VirtualTilePerception,
     render_debug_overlay,
     save_debug_overlay,
+    save_initial_debug_overlay,
 )
 from mahjong_sim.place import PlaceResult, TileObservePlace
 from mahjong_sim.scene import Scene, build_scene
@@ -103,8 +107,17 @@ def run_grasp_demo(output: Path | None, camera: str, width: int, height: int) ->
     """Execute one contact-aware tile grasp and optionally render the result."""
 
     scene = build_scene()
-    result = SingleTileGrasp(scene).run()
+    pipeline = VirtualInitialTilePerception(scene)
+    captures: list[InitialPerceptionCapture] = []
+
+    def observe_initial_tile() -> InitialTileObservation:
+        capture = pipeline.observe()
+        captures.append(capture)
+        return capture.observation
+
+    result = SingleTileGrasp(scene, initial_observer=observe_initial_tile).run()
     print(f"grasp_success: {result.success}")
+    print(f"planning_pose_source: {result.planning_pose_source}")
     print(f"bilateral_contact: {result.bilateral_contact}")
     print(f"tile_start_height_m: {result.tile_start_height:.5f}")
     print(f"tile_final_height_m: {result.tile_final_height:.5f}")
@@ -113,6 +126,12 @@ def run_grasp_demo(output: Path | None, camera: str, width: int, height: int) ->
     print(f"closure_fraction: {result.closure_fraction:.3f}")
     print(f"pregrasp_ik_iterations: {result.pregrasp_ik_iterations}")
     print(f"grasp_ik_iterations: {result.grasp_ik_iterations}")
+    if result.initial_observation is not None:
+        _print_initial_observation(result.initial_observation)
+    if captures:
+        perception_output = Path("outputs/initial-perception.png")
+        save_initial_debug_overlay(captures[-1], perception_output)
+        print(f"initial_perception_overlay: {perception_output.resolve()}")
     if output is not None:
         save_snapshot(scene, output, camera, width, height)
     return 0 if result.success else 1
@@ -125,7 +144,25 @@ def launch_grasp_viewer() -> int:
 
     scene = build_scene()
     with viewer.launch_passive(scene.model, scene.data) as window:
+        initial_camera_id = mujoco.mj_name2id(
+            scene.model,
+            mujoco.mjtObj.mjOBJ_CAMERA,
+            "initial_tile_camera",
+        )
+        overview_camera_id = mujoco.mj_name2id(
+            scene.model,
+            mujoco.mjtObj.mjOBJ_CAMERA,
+            "overview_camera",
+        )
+        window.cam.type = mujoco.mjtCamera.mjCAMERA_FIXED
+        window.cam.fixedcamid = initial_camera_id
         previous_sync = time.monotonic()
+        pipeline = VirtualInitialTilePerception(scene)
+
+        def observe_initial_tile() -> InitialTileObservation:
+            observation = pipeline.observe().observation
+            window.cam.fixedcamid = overview_camera_id
+            return observation
 
         def sync_realtime() -> None:
             nonlocal previous_sync
@@ -138,9 +175,14 @@ def launch_grasp_viewer() -> int:
                 time.sleep(remaining)
             previous_sync = time.monotonic()
 
-        grasp = SingleTileGrasp(scene, after_step=sync_realtime)
+        grasp = SingleTileGrasp(
+            scene,
+            after_step=sync_realtime,
+            initial_observer=observe_initial_tile,
+        )
         result = grasp.run()
         print(f"grasp_success: {result.success}")
+        print(f"planning_pose_source: {result.planning_pose_source}")
         print(f"lift_delta_m: {result.lift_delta:.5f}")
         print(f"contact_penetration_m: {result.contact_penetration:.5f}")
         print("Grasp playback finished. Close the MuJoCo window to exit.")
@@ -222,6 +264,8 @@ def _print_cycle_result(result: CycleResult) -> None:
     print(f"rack_pick_success: {result.rack_pick is not None and result.rack_pick.success}")
     print(f"planning_pose_source: {result.planning_pose_source}")
     print(f"visual_planning_updates: {result.visual_planning_updates}")
+    if result.initial_observation is not None:
+        _print_initial_observation(result.initial_observation)
     print(f"observation_count: {len(result.observations)}")
     if result.observation is not None:
         _print_observation(result.observation)
@@ -248,6 +292,32 @@ def _print_observation(observation: TileObservation) -> None:
             "estimated_tile_position_m: "
             + " ".join(f"{value:.5f}" for value in observation.position)
         )
+
+
+def _print_initial_observation(observation: InitialTileObservation) -> None:
+    print(f"initial_perception_success: {observation.success}")
+    print("initial_tile_detector: rgbd_fixed_camera")
+    print(f"initial_tile_mask_pixels: {observation.tile_mask_pixels}")
+    print(f"initial_perception_confidence: {observation.confidence:.5f}")
+    print(f"initial_geometry_rms_m: {observation.geometry_rms:.6f}")
+    if observation.yaw_radians is not None:
+        print(f"initial_tile_yaw_deg: {np.rad2deg(observation.yaw_radians):.3f}")
+    if observation.position is not None:
+        print(
+            "initial_estimated_tile_position_m: "
+            + " ".join(f"{value:.5f}" for value in observation.position)
+        )
+
+
+def run_initial_perception_demo(output: Path, width: int, height: int) -> int:
+    """Localize the upright draw tile from the calibrated fixed RGB-D camera."""
+
+    scene = build_scene()
+    capture = VirtualInitialTilePerception(scene, width=width, height=height).observe()
+    _print_initial_observation(capture.observation)
+    save_initial_debug_overlay(capture, output)
+    print(f"initial_perception_overlay: {output.resolve()}")
+    return 0 if capture.observation.success else 1
 
 
 def _capture_tile_at_observation(
@@ -328,15 +398,24 @@ def run_cycle_demo(
     *,
     use_perception: bool,
     perception_output: Path,
+    initial_perception_output: Path,
     tile_class: str | None = None,
 ) -> int:
     """Execute the full tile task and optionally render its discard result."""
 
     scene = build_scene(tile_class=tile_class)
     captures: list[PerceptionCapture] = []
+    initial_captures: list[InitialPerceptionCapture] = []
     observer = None
+    initial_observer = None
     if use_perception:
         pipeline = VirtualTilePerception(scene)
+        initial_pipeline = VirtualInitialTilePerception(scene)
+
+        def observe_initial_tile() -> InitialTileObservation:
+            capture = initial_pipeline.observe()
+            initial_captures.append(capture)
+            return capture.observation
 
         def observe_tile() -> TileObservation:
             capture = pipeline.observe()
@@ -344,8 +423,16 @@ def run_cycle_demo(
             return capture.observation
 
         observer = observe_tile
-    result = FullTileCycle(scene, observer=observer).run()
+        initial_observer = observe_initial_tile
+    result = FullTileCycle(
+        scene,
+        observer=observer,
+        initial_observer=initial_observer,
+    ).run()
     _print_cycle_result(result)
+    if initial_captures:
+        save_initial_debug_overlay(initial_captures[-1], initial_perception_output)
+        print(f"initial_perception_overlay: {initial_perception_output.resolve()}")
     if captures:
         save_debug_overlay(captures[-1], perception_output)
         print(f"perception_overlay: {perception_output.resolve()}")
@@ -361,7 +448,14 @@ def launch_cycle_viewer(tile_class: str | None = None) -> int:
 
     scene = build_scene(tile_class=tile_class)
     pipeline = VirtualTilePerception(scene)
+    initial_pipeline = VirtualInitialTilePerception(scene)
     captures: list[PerceptionCapture] = []
+    initial_captures: list[InitialPerceptionCapture] = []
+
+    def observe_initial_tile() -> InitialTileObservation:
+        capture = initial_pipeline.observe()
+        initial_captures.append(capture)
+        return capture.observation
 
     def observe_tile() -> TileObservation:
         capture = pipeline.observe()
@@ -371,6 +465,7 @@ def launch_cycle_viewer(tile_class: str | None = None) -> int:
     with viewer.launch_passive(scene.model, scene.data) as window:
         previous_sync = time.monotonic()
         camera_by_phase = {
+            "initial_observation": "initial_tile_camera",
             "draw_to_rack": "overview_camera",
             "rack_pick": "rack_camera",
             "rack_observation": "inspection_camera",
@@ -407,6 +502,7 @@ def launch_cycle_viewer(tile_class: str | None = None) -> int:
             after_step=sync_realtime,
             on_phase=select_phase_camera,
             observer=observe_tile,
+            initial_observer=observe_initial_tile,
         )
         result = primitive.run()
         _print_cycle_result(result)
@@ -414,6 +510,10 @@ def launch_cycle_viewer(tile_class: str | None = None) -> int:
             perception_output = Path("outputs/perception.png")
             save_debug_overlay(captures[-1], perception_output)
             print(f"perception_overlay: {perception_output.resolve()}")
+        if initial_captures:
+            initial_output = Path("outputs/initial-perception.png")
+            save_initial_debug_overlay(initial_captures[-1], initial_output)
+            print(f"initial_perception_overlay: {initial_output.resolve()}")
         print("Full-cycle playback finished. Close the MuJoCo window to exit.")
 
         if primitive.controller is not None:
@@ -467,6 +567,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="circle-suit face to render; defaults to config/mvp.yaml",
     )
 
+    perceive_initial = subparsers.add_parser(
+        "perceive-initial",
+        help="localize the upright draw tile from the fixed RGB-D camera",
+    )
+    perceive_initial.add_argument(
+        "--output",
+        type=Path,
+        default=Path("outputs/initial-perception.png"),
+    )
+    perceive_initial.add_argument("--width", type=int, default=640)
+    perceive_initial.add_argument("--height", type=int, default=480)
+
     perceive_all = subparsers.add_parser(
         "perceive-all", help="recognize all circle-suit faces and save a contact sheet"
     )
@@ -491,6 +603,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--perception-output",
         type=Path,
         default=Path("outputs/perception.png"),
+    )
+    cycle.add_argument(
+        "--initial-perception-output",
+        type=Path,
+        default=Path("outputs/initial-perception.png"),
     )
     cycle.add_argument(
         "--tile-class",
@@ -540,6 +657,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.width <= 0 or args.height <= 0:
             raise SystemExit("--width and --height must be positive")
         return run_perception_demo(args.output, args.width, args.height, args.tile_class)
+    if args.command == "perceive-initial":
+        if args.width <= 0 or args.height <= 0:
+            raise SystemExit("--width and --height must be positive")
+        return run_initial_perception_demo(args.output, args.width, args.height)
     if args.command == "perceive-all":
         if args.width <= 0 or args.height <= 0:
             raise SystemExit("--width and --height must be positive")
@@ -555,6 +676,7 @@ def main(argv: list[str] | None = None) -> int:
             args.height,
             use_perception=not args.no_perception,
             perception_output=args.perception_output,
+            initial_perception_output=args.initial_perception_output,
             tile_class=args.tile_class,
         )
     if args.command == "cycle-view":

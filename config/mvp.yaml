@@ -31,10 +31,11 @@ scene:
   fixed_robot_base: true
   fixed_overhead_camera: true
   slotted_tile_rack: true
-  use_ground_truth_pose_initially: true
+  use_ground_truth_pose_initially: false
 
 perception:
   camera_name: inspection_camera
+  initial_camera_name: initial_tile_camera
   image_width: 640
   image_height: 480
   tile_color_threshold:

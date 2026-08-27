@@ -29,6 +29,7 @@ def test_virtual_perception_configuration() -> None:
     perception = load_config().perception
 
     assert perception.camera_name == "inspection_camera"
+    assert perception.initial_camera_name == "initial_tile_camera"
     assert perception.image_width == 640
     assert perception.image_height == 480
     assert perception.tile_color_threshold.minimum_rgb == pytest.approx((65, 55, 40))
