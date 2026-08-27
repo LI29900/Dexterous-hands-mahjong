@@ -2,6 +2,7 @@ import mujoco
 import numpy as np
 import pytest
 from mahjong_sim.scene import build_scene
+from mahjong_sim.tile_faces import CIRCLE_TILE_CLASSES
 
 
 @pytest.fixture(scope="module")
@@ -63,3 +64,18 @@ def test_rack_center_slot_clears_tile_width(scene) -> None:
 
     assert clear_width == pytest.approx(0.036)
     assert clear_width - tile_width >= 0.004
+
+
+@pytest.mark.parametrize("tile_class", CIRCLE_TILE_CLASSES)
+def test_all_circle_suit_faces_compile_with_expected_ring_count(tile_class: str) -> None:
+    face_scene = build_scene(tile_class=tile_class)
+    site_names = {
+        mujoco.mj_id2name(face_scene.model, mujoco.mjtObj.mjOBJ_SITE, site_id)
+        for site_id in range(face_scene.model.nsite)
+    }
+
+    ring_names = {name for name in site_names if name and name.startswith("draw_tile_face_ring_")}
+    expected_count = CIRCLE_TILE_CLASSES.index(tile_class) + 1
+
+    assert face_scene.tile_class == tile_class
+    assert len(ring_names) == expected_count

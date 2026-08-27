@@ -8,6 +8,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from mahjong_sim.scene import Scene
+from mahjong_sim.tile_faces import CIRCLE_COUNT_TO_CLASS
 
 
 @dataclass(frozen=True)
@@ -343,7 +344,7 @@ class VirtualTilePerception:
         ).reshape((-1, 2))
         circle_areas = tuple(len(component) for component in components)
         circle_count = len(components)
-        tile_class = self.scene.config.perception.tile_class if circle_count == 3 else "unknown"
+        tile_class = CIRCLE_COUNT_TO_CLASS.get(circle_count, "unknown")
         position: np.ndarray | None = None
         rotation: np.ndarray | None = None
         geometry_rms = float("inf")
@@ -358,7 +359,7 @@ class VirtualTilePerception:
             )
 
         success = bool(
-            tile_class == self.scene.config.perception.tile_class
+            tile_class != "unknown"
             and position is not None
             and rotation is not None
             and geometry_rms <= 0.001

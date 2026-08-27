@@ -17,6 +17,7 @@ robot:
     provisional_direct_flange_mount: true
 
 mahjong_tile:
+  face_class: three_dots
   size_m:
     length: 0.042
     width: 0.031
@@ -36,7 +37,6 @@ perception:
   camera_name: inspection_camera
   image_width: 640
   image_height: 480
-  tile_class: three_dots
 
 simulation:
   engine: mujoco

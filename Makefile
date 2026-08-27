@@ -1,6 +1,7 @@
-.PHONY: setup check test lint format sim snapshot grasp grasp-view place place-view perceive cycle cycle-view
+.PHONY: setup check test lint format sim snapshot grasp grasp-view place place-view perceive perceive-all cycle cycle-view
 
 PYTHON := .venv/bin/python
+TILE_CLASS ?= three_dots
 
 setup:
 	git submodule update --init --recursive --depth 1
@@ -41,10 +42,13 @@ place-view:
 	MUJOCO_GL=glfw .venv/bin/mahjong-sim place-view
 
 perceive:
-	MUJOCO_GL=egl .venv/bin/mahjong-sim perceive
+	MUJOCO_GL=egl .venv/bin/mahjong-sim perceive --tile-class $(TILE_CLASS)
+
+perceive-all:
+	MUJOCO_GL=egl .venv/bin/mahjong-sim perceive-all
 
 cycle:
-	MUJOCO_GL=egl .venv/bin/mahjong-sim cycle
+	MUJOCO_GL=egl .venv/bin/mahjong-sim cycle --tile-class $(TILE_CLASS)
 
 cycle-view:
-	MUJOCO_GL=glfw .venv/bin/mahjong-sim cycle-view
+	MUJOCO_GL=glfw .venv/bin/mahjong-sim cycle-view --tile-class $(TILE_CLASS)

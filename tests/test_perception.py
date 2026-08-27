@@ -8,6 +8,7 @@ from mahjong_sim.perception import (
 )
 from mahjong_sim.place import TileObservePlace
 from mahjong_sim.scene import build_scene
+from mahjong_sim.tile_faces import CIRCLE_TILE_CLASSES, CIRCLE_TILE_FACES
 
 
 def test_minimum_area_rectangle_recovers_tile_face() -> None:
@@ -38,8 +39,9 @@ def test_minimum_area_rectangle_recovers_tile_face() -> None:
     assert abs(rectangle.long_axis @ rotation[:, 0]) == pytest.approx(1.0)
 
 
-def test_virtual_rgbd_observation_classifies_and_estimates_pose() -> None:
-    scene = build_scene()
+@pytest.mark.parametrize("tile_class", CIRCLE_TILE_CLASSES)
+def test_virtual_rgbd_observation_classifies_and_estimates_pose(tile_class: str) -> None:
+    scene = build_scene(tile_class=tile_class)
     pipeline = VirtualTilePerception(scene)
     diagnostics: dict[str, object] = {}
 
@@ -60,8 +62,8 @@ def test_virtual_rgbd_observation_classifies_and_estimates_pose() -> None:
 
     assert place_result.success
     assert observation.success
-    assert observation.tile_class == "three_dots"
-    assert observation.circle_count == 3
+    assert observation.tile_class == tile_class
+    assert observation.circle_count == len(CIRCLE_TILE_FACES[tile_class].pips)
     assert observation.tile_mask_pixels > 5_000
     assert observation.confidence > 0.95
     assert observation.geometry_rms < 0.0005

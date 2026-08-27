@@ -15,10 +15,12 @@ from mahjong_sim.perception import (
     PerceptionCapture,
     TileObservation,
     VirtualTilePerception,
+    render_debug_overlay,
     save_debug_overlay,
 )
 from mahjong_sim.place import PlaceResult, TileObservePlace
 from mahjong_sim.scene import Scene, build_scene
+from mahjong_sim.tile_faces import CIRCLE_TILE_CLASSES
 
 
 def _model_summary(model: mujoco.MjModel) -> str:
@@ -242,25 +244,74 @@ def _print_observation(observation: TileObservation) -> None:
         )
 
 
-def run_perception_demo(output: Path, width: int, height: int) -> int:
-    """Move to the observation pose and save an annotated RGB-D estimate."""
+def _capture_tile_at_observation(
+    tile_class: str | None,
+    width: int,
+    height: int,
+) -> tuple[PerceptionCapture | None, PlaceResult]:
+    """Run the physical observation motion and return its synchronized capture."""
 
-    scene = build_scene()
+    scene = build_scene(tile_class=tile_class)
     pipeline = VirtualTilePerception(scene, width=width, height=height)
     captures: list[PerceptionCapture] = []
     place_result = TileObservePlace(
         scene,
         on_observation=lambda: captures.append(pipeline.observe()),
     ).run()
-    if not captures:
+    return (captures[0] if captures else None), place_result
+
+
+def run_perception_demo(
+    output: Path,
+    width: int,
+    height: int,
+    tile_class: str | None = None,
+) -> int:
+    """Move to the observation pose and save an annotated RGB-D estimate."""
+
+    capture, place_result = _capture_tile_at_observation(tile_class, width, height)
+    if capture is None:
         print("perception_success: False")
         print("failure_stage: observation_callback")
         return 1
-    capture = captures[0]
     _print_observation(capture.observation)
     save_debug_overlay(capture, output)
     print(f"perception_overlay: {output.resolve()}")
     return 0 if capture.observation.success and place_result.success else 1
+
+
+def run_perception_suite(output: Path, width: int, height: int) -> int:
+    """Recognize all nine circle tiles and save one annotated contact sheet."""
+
+    overlays: list[Image.Image] = []
+    suite_success = True
+    for tile_class in CIRCLE_TILE_CLASSES:
+        capture, place_result = _capture_tile_at_observation(tile_class, width, height)
+        if capture is None:
+            print(f"tile_class={tile_class} capture=False")
+            suite_success = False
+            continue
+        observation = capture.observation
+        case_success = bool(
+            place_result.success and observation.success and observation.tile_class == tile_class
+        )
+        suite_success = suite_success and case_success
+        print(
+            f"tile_class={tile_class} detected={observation.tile_class} "
+            f"circles={observation.circle_count} success={case_success}"
+        )
+        overlays.append(Image.fromarray(render_debug_overlay(capture)))
+
+    if overlays:
+        columns = 3
+        rows = (len(overlays) + columns - 1) // columns
+        sheet = Image.new("RGB", (columns * width, rows * height), color=(20, 20, 20))
+        for index, overlay in enumerate(overlays):
+            sheet.paste(overlay, ((index % columns) * width, (index // columns) * height))
+        output.parent.mkdir(parents=True, exist_ok=True)
+        sheet.save(output)
+        print(f"perception_suite: {output.resolve()}")
+    return 0 if suite_success and len(overlays) == len(CIRCLE_TILE_CLASSES) else 1
 
 
 def run_cycle_demo(
@@ -271,10 +322,11 @@ def run_cycle_demo(
     *,
     use_perception: bool,
     perception_output: Path,
+    tile_class: str | None = None,
 ) -> int:
     """Execute the full tile task and optionally render its discard result."""
 
-    scene = build_scene()
+    scene = build_scene(tile_class=tile_class)
     captures: list[PerceptionCapture] = []
     observer = None
     if use_perception:
@@ -296,12 +348,12 @@ def run_cycle_demo(
     return 0 if result.success else 1
 
 
-def launch_cycle_viewer() -> int:
+def launch_cycle_viewer(tile_class: str | None = None) -> int:
     """Play the complete draw-to-rack-to-discard cycle in real time."""
 
     from mujoco import viewer
 
-    scene = build_scene()
+    scene = build_scene(tile_class=tile_class)
     pipeline = VirtualTilePerception(scene)
     captures: list[PerceptionCapture] = []
 
@@ -401,6 +453,23 @@ def build_parser() -> argparse.ArgumentParser:
     perceive.add_argument("--output", type=Path, default=Path("outputs/perception.png"))
     perceive.add_argument("--width", type=int, default=640)
     perceive.add_argument("--height", type=int, default=480)
+    perceive.add_argument(
+        "--tile-class",
+        choices=CIRCLE_TILE_CLASSES,
+        default=None,
+        help="circle-suit face to render; defaults to config/mvp.yaml",
+    )
+
+    perceive_all = subparsers.add_parser(
+        "perceive-all", help="recognize all circle-suit faces and save a contact sheet"
+    )
+    perceive_all.add_argument(
+        "--output",
+        type=Path,
+        default=Path("outputs/circle-suit-perception.png"),
+    )
+    perceive_all.add_argument("--width", type=int, default=640)
+    perceive_all.add_argument("--height", type=int, default=480)
 
     cycle = subparsers.add_parser(
         "cycle", help="run the complete draw, rack, regrasp, and discard task"
@@ -416,8 +485,20 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=Path("outputs/perception.png"),
     )
-    subparsers.add_parser(
+    cycle.add_argument(
+        "--tile-class",
+        choices=CIRCLE_TILE_CLASSES,
+        default=None,
+        help="circle-suit face to run; defaults to config/mvp.yaml",
+    )
+    cycle_view = subparsers.add_parser(
         "cycle-view", help="play the complete tile task in the interactive viewer"
+    )
+    cycle_view.add_argument(
+        "--tile-class",
+        choices=CIRCLE_TILE_CLASSES,
+        default=None,
+        help="circle-suit face to run; defaults to config/mvp.yaml",
     )
     return parser
 
@@ -451,7 +532,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "perceive":
         if args.width <= 0 or args.height <= 0:
             raise SystemExit("--width and --height must be positive")
-        return run_perception_demo(args.output, args.width, args.height)
+        return run_perception_demo(args.output, args.width, args.height, args.tile_class)
+    if args.command == "perceive-all":
+        if args.width <= 0 or args.height <= 0:
+            raise SystemExit("--width and --height must be positive")
+        return run_perception_suite(args.output, args.width, args.height)
     if args.command == "cycle":
         if args.width <= 0 or args.height <= 0:
             raise SystemExit("--width and --height must be positive")
@@ -463,9 +548,10 @@ def main(argv: list[str] | None = None) -> int:
             args.height,
             use_perception=not args.no_perception,
             perception_output=args.perception_output,
+            tile_class=args.tile_class,
         )
     if args.command == "cycle-view":
-        return launch_cycle_viewer()
+        return launch_cycle_viewer(args.tile_class)
     raise AssertionError(f"Unhandled command: {args.command}")
 
 

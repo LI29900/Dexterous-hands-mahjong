@@ -7,6 +7,7 @@ from typing import Any
 import yaml
 
 from mahjong_sim.paths import CONFIG_PATH
+from mahjong_sim.tile_faces import get_circle_tile_face
 
 
 @dataclass(frozen=True)
@@ -19,6 +20,7 @@ class TileConfig:
     nominal_mass: float
     minimum_mass: float
     maximum_mass: float
+    face_class: str
 
     @property
     def half_size(self) -> tuple[float, float, float]:
@@ -35,24 +37,24 @@ class TileConfig:
                 "Tile masses must satisfy 0 < minimum <= nominal <= maximum, got "
                 f"{self.minimum_mass}, {self.nominal_mass}, {self.maximum_mass}"
             )
+        if not self.face_class:
+            raise ValueError("Tile face_class cannot be empty")
+        get_circle_tile_face(self.face_class)
 
 
 @dataclass(frozen=True)
 class PerceptionConfig:
-    """Fixed virtual-camera and tile-class configuration."""
+    """Fixed virtual-camera configuration."""
 
     camera_name: str
     image_width: int
     image_height: int
-    tile_class: str
 
     def validate(self) -> None:
         if not self.camera_name:
             raise ValueError("Perception camera_name cannot be empty")
         if self.image_width <= 0 or self.image_height <= 0:
             raise ValueError("Perception image dimensions must be positive")
-        if not self.tile_class:
-            raise ValueError("Perception tile_class cannot be empty")
 
 
 @dataclass(frozen=True)
@@ -95,13 +97,13 @@ def load_config(path: Path = CONFIG_PATH) -> SimulationConfig:
         nominal_mass=float(_required(mass, "nominal", path)),
         minimum_mass=float(_required(mass, "minimum", path)),
         maximum_mass=float(_required(mass, "maximum", path)),
+        face_class=str(_required(tile_raw, "face_class", path)),
     )
     tile.validate()
     perception = PerceptionConfig(
         camera_name=str(_required(perception_raw, "camera_name", path)),
         image_width=int(_required(perception_raw, "image_width", path)),
         image_height=int(_required(perception_raw, "image_height", path)),
-        tile_class=str(_required(perception_raw, "tile_class", path)),
     )
     perception.validate()
 

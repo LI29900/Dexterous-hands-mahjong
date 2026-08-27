@@ -11,7 +11,8 @@
 - `tools/`：数据处理、标定和开发辅助脚本
 - `datasets/`：视觉及仿真数据，默认不提交大文件
 
-项目当前已完成 FR3 + Sharpa Wave 右手场景，以及单牌“抓取—观察—入架—再抓取—牌面朝上弃牌”闭环。
+项目当前已完成 FR3 + Sharpa Wave 右手场景、一筒到九筒虚拟 RGB-D 识别，
+以及单牌“抓取—观察—入架—再抓取—牌面朝上弃牌”闭环。
 
 当前第一版配置为 Franka Research 3 + Sharpa Wave 右手，需求基线见
 `docs/mvp_requirements.md`，机器可读参数见 `config/mvp.yaml`。
@@ -72,6 +73,15 @@ make perceive
 
 标注结果写入 `outputs/perception.png`。
 
+选择其他筒子牌，或一次回归全部九种牌面：
+
+```bash
+make perceive TILE_CLASS=seven_dots
+make perceive-all
+```
+
+九宫格结果写入 `outputs/circle-suit-perception.png`。
+
 运行“摸牌—观察—入架—再抓取—牌面朝上弃牌”完整循环：
 
 ```bash
@@ -84,4 +94,10 @@ make cycle
 
 ```bash
 make cycle-view
+```
+
+可用同样参数在窗口中观看指定牌面的完整循环：
+
+```bash
+make cycle-view TILE_CLASS=nine_dots
 ```

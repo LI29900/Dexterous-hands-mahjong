@@ -7,6 +7,7 @@ import numpy as np
 
 from mahjong_sim.config import SimulationConfig, load_config
 from mahjong_sim.paths import FR3_MODEL_PATH, SHARPA_RIGHT_MODEL_PATH
+from mahjong_sim.tile_faces import get_circle_tile_face
 
 FR3_HOME_QPOS = np.array([0.0, -0.35, 0.0, -1.95, 0.0, 1.65, 0.785], dtype=float)
 TILE_INITIAL_POS = np.array([0.52, 0.0, 0.0215], dtype=float)
@@ -15,21 +16,6 @@ RACK_SLOT_CENTER = np.array([0.42, -0.26], dtype=float)
 RACK_BASE_TOP = 0.018
 RACK_RAIL_TOP = 0.022
 DISCARD_CENTER = np.array([0.65, 0.18], dtype=float)
-TILE_FACE_CIRCLES_YZ = np.array(
-    [
-        [-0.0085, 0.012],
-        [0.0, 0.0],
-        [0.0085, -0.012],
-    ],
-    dtype=float,
-)
-TILE_FACE_CIRCLE_COLORS = (
-    (0.02, 0.48, 0.19, 1.0),
-    (0.72, 0.04, 0.04, 1.0),
-    (0.04, 0.20, 0.68, 1.0),
-)
-TILE_FACE_RING_RADIUS = 0.0042
-TILE_FACE_HOLE_RADIUS = 0.0024
 
 
 @dataclass(frozen=True)
@@ -39,6 +25,7 @@ class Scene:
     model: mujoco.MjModel
     data: mujoco.MjData
     config: SimulationConfig
+    tile_class: str
 
 
 def _require_model_assets() -> None:
@@ -51,7 +38,7 @@ def _require_model_assets() -> None:
         )
 
 
-def _add_environment(spec: mujoco.MjSpec, config: SimulationConfig) -> None:
+def _add_environment(spec: mujoco.MjSpec, config: SimulationConfig, tile_class: str) -> None:
     world = spec.worldbody
 
     # The tabletop top surface is z=0, matching the FR3 base mounting plane.
@@ -112,25 +99,24 @@ def _add_environment(spec: mujoco.MjSpec, config: SimulationConfig) -> None:
         size=[0.003],
         rgba=[1.0, 0.1, 0.1, 0.8],
     )
-    # A conventional three-circle face: coin rings on a diagonal. These sites
-    # are visual-only and do not change the tile mass or collision geometry.
-    for index, ((y_position, z_position), color) in enumerate(
-        zip(TILE_FACE_CIRCLES_YZ, TILE_FACE_CIRCLE_COLORS, strict=True)
-    ):
+    # The authentic circle-suit pattern is visual-only and does not change the
+    # tile mass or collision geometry.
+    face = get_circle_tile_face(tile_class)
+    for index, pip in enumerate(face.pips):
         tile.add_site(
             name=f"draw_tile_face_ring_{index}",
             type=mujoco.mjtGeom.mjGEOM_CYLINDER,
-            pos=[config.tile.height / 2 + 0.00015, y_position, z_position],
+            pos=[config.tile.height / 2 + 0.00015, pip.horizontal, pip.vertical],
             quat=[0.70710678, 0.0, 0.70710678, 0.0],
-            size=[TILE_FACE_RING_RADIUS, 0.00015, 0.0],
-            rgba=color,
+            size=[pip.radius, 0.00015, 0.0],
+            rgba=pip.color,
         )
         tile.add_site(
             name=f"draw_tile_face_hole_{index}",
             type=mujoco.mjtGeom.mjGEOM_CYLINDER,
-            pos=[config.tile.height / 2 + 0.00035, y_position, z_position],
+            pos=[config.tile.height / 2 + 0.00035, pip.horizontal, pip.vertical],
             quat=[0.70710678, 0.0, 0.70710678, 0.0],
-            size=[TILE_FACE_HOLE_RADIUS, 0.0001, 0.0],
+            size=[pip.hole_radius, 0.0001, 0.0],
             rgba=[0.94, 0.89, 0.72, 1.0],
         )
 
@@ -183,11 +169,17 @@ def _add_environment(spec: mujoco.MjSpec, config: SimulationConfig) -> None:
     )
 
 
-def build_spec(config: SimulationConfig | None = None) -> mujoco.MjSpec:
+def build_spec(
+    config: SimulationConfig | None = None,
+    *,
+    tile_class: str | None = None,
+) -> mujoco.MjSpec:
     """Compose robot assets and environment into one editable MuJoCo spec."""
 
     _require_model_assets()
     config = config or load_config()
+    tile_class = tile_class or config.tile.face_class
+    get_circle_tile_face(tile_class)
 
     arm = mujoco.MjSpec.from_file(str(FR3_MODEL_PATH))
     hand = mujoco.MjSpec.from_file(str(SHARPA_RIGHT_MODEL_PATH))
@@ -205,7 +197,7 @@ def build_spec(config: SimulationConfig | None = None) -> mujoco.MjSpec:
         bodyname2="sharpa/right_hand_C_MC",
     )
 
-    _add_environment(arm, config)
+    _add_environment(arm, config, tile_class)
     return arm
 
 
@@ -239,10 +231,20 @@ def initialize_data(model: mujoco.MjModel) -> mujoco.MjData:
     return data
 
 
-def build_scene(config: SimulationConfig | None = None) -> Scene:
+def build_scene(
+    config: SimulationConfig | None = None,
+    *,
+    tile_class: str | None = None,
+) -> Scene:
     """Compile and initialize the complete MVP scene."""
 
     resolved_config = config or load_config()
-    model = build_spec(resolved_config).compile()
+    resolved_tile_class = tile_class or resolved_config.tile.face_class
+    model = build_spec(resolved_config, tile_class=resolved_tile_class).compile()
     data = initialize_data(model)
-    return Scene(model=model, data=data, config=resolved_config)
+    return Scene(
+        model=model,
+        data=data,
+        config=resolved_config,
+        tile_class=resolved_tile_class,
+    )

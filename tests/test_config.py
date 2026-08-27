@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 from mahjong_sim.config import load_config
 
@@ -11,6 +13,7 @@ def test_mvp_tile_dimensions_and_mass() -> None:
     assert tile.nominal_mass == pytest.approx(0.00825)
     assert tile.minimum_mass == pytest.approx(0.0075)
     assert tile.maximum_mass == pytest.approx(0.009)
+    assert tile.face_class == "three_dots"
     assert tile.half_size == pytest.approx((0.011, 0.0155, 0.021))
 
 
@@ -28,4 +31,10 @@ def test_virtual_perception_configuration() -> None:
     assert perception.camera_name == "inspection_camera"
     assert perception.image_width == 640
     assert perception.image_height == 480
-    assert perception.tile_class == "three_dots"
+
+
+def test_unknown_configured_tile_face_is_rejected() -> None:
+    tile = replace(load_config().tile, face_class="ten_dots")
+
+    with pytest.raises(ValueError, match="Unsupported tile class"):
+        tile.validate()
