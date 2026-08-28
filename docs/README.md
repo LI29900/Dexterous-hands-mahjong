@@ -8,3 +8,4 @@
 - `virtual_perception.md`：仿真 RGB-D 感知
 - `randomized_benchmark.md`：随机化批量评估方法和当前基线
 - `benchmarks/`：按日期保存的正式评估摘要
+- `pre_hardware_checklist.md`：进入 FR3 + Sharpa 真机前的资料与安全清单

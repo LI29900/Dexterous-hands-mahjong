@@ -120,10 +120,14 @@ make benchmark-grasp TRIALS=5 SEED=20260827
 make benchmark-cycle TRIALS=5 SEED=20260827
 ```
 
-随机范围覆盖质量 7.5–9 g、初始位置 ±5 mm、偏航 ±10°、滑动摩擦 0.55–0.75
-和控制延迟 0–20 ms。JSON 报告写入 `outputs/grasp-benchmark.json` 或
-`outputs/cycle-benchmark.json`；完整 100 次验收方法见 `docs/randomized_benchmark.md`。
+随机范围覆盖质量 7.5–9 g、初始位置 ±5 mm、偏航 ±10°、滑动摩擦 0.55–0.75、
+控制延迟 0–20 ms，以及相机位置 ±1 mm、相机姿态 ±0.25°、RGB 噪声 0–3、深度噪声
+0–0.5 mm 和 FR3 控制增益 0.90–1.10。JSON 报告写入 `outputs/grasp-benchmark.json`
+或 `outputs/cycle-benchmark.json`；完整 100 次验收方法见 `docs/randomized_benchmark.md`。
 
-当前正式仿真基线为：视觉引导抓取 100/100；最终版本 `af07e6c` 在独立种子
-`20260829` 的完整单牌循环中达到 100/100。翻面抓持与牌架释放修复、历史对比和复现方法见
-`docs/benchmarks/2026-08-27-release-retention-fix.md`。
+当前正式仿真基线为：seed `20260831` 下视觉引导抓取 100/100（`80ba942`），完整单牌
+循环 100/100（`a480d17`），Wilson 95% 下界均为 96.30%。完整结果、失败样本修复和复现
+方法见 `docs/benchmarks/2026-08-27-sim-to-real-randomization.md`。
+
+当前仍处于全仿真阶段；进入真机前所需的接口、安装、相机和安全数据见
+`docs/pre_hardware_checklist.md`。
