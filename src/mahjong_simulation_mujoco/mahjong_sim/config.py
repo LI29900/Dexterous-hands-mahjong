@@ -149,6 +149,108 @@ class AcceptanceConfig:
 
 
 @dataclass(frozen=True)
+class WorkspaceBounds:
+    """Axis-aligned tabletop region expressed in world XY coordinates."""
+
+    x: tuple[float, float]
+    y: tuple[float, float]
+
+    def validate(self) -> None:
+        if len(self.x) != 2 or len(self.y) != 2:
+            raise ValueError("Workspace x and y bounds must contain [minimum, maximum]")
+        if self.x[0] >= self.x[1] or self.y[0] >= self.y[1]:
+            raise ValueError("Workspace minimum bounds must be smaller than maximum bounds")
+
+
+@dataclass(frozen=True)
+class StagingConfig:
+    """Virtual, non-contact staging-grid geometry."""
+
+    origin: tuple[float, float]
+    rows: int
+    columns: int
+    row_spacing: float
+    column_spacing: float
+
+    @property
+    def capacity(self) -> int:
+        return self.rows * self.columns
+
+    def validate(self) -> None:
+        if len(self.origin) != 2:
+            raise ValueError("Staging origin must contain [x, y]")
+        if self.rows <= 0 or self.columns <= 0:
+            raise ValueError("Staging rows and columns must be positive")
+        if self.row_spacing <= 0 or self.column_spacing <= 0:
+            raise ValueError("Staging spacing must be positive")
+
+
+@dataclass(frozen=True)
+class FinalRowConfig:
+    """Fixed, virtual target row and geometric acceptance tolerances."""
+
+    center: tuple[float, float]
+    spacing: float
+    maximum_gap: float
+    centerline_tolerance: float
+    angle_tolerance_degrees: float
+
+    def validate(self, tile_width: float) -> None:
+        if len(self.center) != 2:
+            raise ValueError("Final-row center must contain [x, y]")
+        if self.spacing < tile_width:
+            raise ValueError("Final-row spacing cannot be smaller than tile width")
+        if self.spacing - tile_width > self.maximum_gap:
+            raise ValueError("Configured final-row spacing exceeds maximum accepted gap")
+        if self.maximum_gap < 0 or self.centerline_tolerance <= 0:
+            raise ValueError("Final-row geometric tolerances are invalid")
+        if not 0 < self.angle_tolerance_degrees <= 90:
+            raise ValueError("Final-row angle tolerance must be in (0, 90]")
+
+
+@dataclass(frozen=True)
+class SortingConfig:
+    """Multi-tile face-down sorting task contract."""
+
+    tile_count: int
+    max_copies_per_class: int
+    source_workspace: WorkspaceBounds
+    minimum_tile_clearance: float
+    sampling_attempts: int
+    staging: StagingConfig
+    final_row: FinalRowConfig
+    maximum_retries_per_tile: int
+    maximum_total_retries: int
+    acceptance_trials: int
+    acceptance_success_rate: float
+
+    def validate(self, tile: TileConfig) -> None:
+        if self.tile_count <= 0:
+            raise ValueError("Sorting tile_count must be positive")
+        if not 1 <= self.max_copies_per_class <= 4:
+            raise ValueError("Sorting max_copies_per_class must be in [1, 4]")
+        if self.tile_count > 9 * self.max_copies_per_class:
+            raise ValueError("Sorting tile_count exceeds the configured circle-suit deck")
+        self.source_workspace.validate()
+        if self.minimum_tile_clearance < 0 or self.sampling_attempts <= 0:
+            raise ValueError("Sorting clearance and sampling-attempt values are invalid")
+        self.staging.validate()
+        if self.staging.capacity < self.tile_count:
+            raise ValueError("Staging grid does not have enough slots for all tiles")
+        if self.staging.column_spacing < tile.length + self.minimum_tile_clearance:
+            raise ValueError("Staging column spacing cannot safely separate flat tiles")
+        if self.staging.row_spacing < tile.width + self.minimum_tile_clearance:
+            raise ValueError("Staging row spacing cannot safely separate flat tiles")
+        self.final_row.validate(tile.width)
+        if self.maximum_retries_per_tile < 0 or self.maximum_total_retries < 0:
+            raise ValueError("Sorting retry limits cannot be negative")
+        if self.acceptance_trials <= 0:
+            raise ValueError("Sorting acceptance_trials must be positive")
+        if not 0 <= self.acceptance_success_rate <= 1:
+            raise ValueError("Sorting acceptance_success_rate must be in [0, 1]")
+
+
+@dataclass(frozen=True)
 class SimulationConfig:
     """Subset of project configuration needed to build the initial simulation."""
 
@@ -159,6 +261,7 @@ class SimulationConfig:
     perception: PerceptionConfig
     randomization: RandomizationConfig
     acceptance: AcceptanceConfig
+    sorting: SortingConfig
 
 
 def _required(mapping: dict[str, Any], key: str, source: Path) -> Any:
@@ -166,6 +269,12 @@ def _required(mapping: dict[str, Any], key: str, source: Path) -> Any:
         return mapping[key]
     except KeyError as error:
         raise ValueError(f"Missing required key '{key}' in {source}") from error
+
+
+def _float_pair(value: Any, key: str, source: Path) -> tuple[float, float]:
+    if not isinstance(value, list) or len(value) != 2:
+        raise ValueError(f"{key} must contain [first, second] in {source}")
+    return (float(value[0]), float(value[1]))
 
 
 def load_config(path: Path = CONFIG_PATH) -> SimulationConfig:
@@ -183,6 +292,7 @@ def load_config(path: Path = CONFIG_PATH) -> SimulationConfig:
     simulation_raw = _required(raw, "simulation", path)
     randomization_raw = _required(simulation_raw, "randomization", path)
     acceptance_raw = _required(raw, "acceptance", path)
+    sorting_raw = _required(raw, "sorting", path)
     tile_color_raw = _required(perception_raw, "tile_color_threshold", path)
     size = _required(tile_raw, "size_m", path)
     mass = _required(tile_raw, "mass_kg", path)
@@ -266,6 +376,46 @@ def load_config(path: Path = CONFIG_PATH) -> SimulationConfig:
     )
     acceptance.validate()
 
+    source_workspace_raw = _required(sorting_raw, "source_workspace_m", path)
+    staging_raw = _required(sorting_raw, "staging", path)
+    final_row_raw = _required(sorting_raw, "final_row", path)
+    sorting_acceptance_raw = _required(sorting_raw, "acceptance", path)
+    sorting = SortingConfig(
+        tile_count=int(_required(sorting_raw, "tile_count", path)),
+        max_copies_per_class=int(_required(sorting_raw, "max_copies_per_class", path)),
+        source_workspace=WorkspaceBounds(
+            x=_float_pair(_required(source_workspace_raw, "x", path), "source_workspace_m.x", path),
+            y=_float_pair(_required(source_workspace_raw, "y", path), "source_workspace_m.y", path),
+        ),
+        minimum_tile_clearance=float(_required(sorting_raw, "minimum_tile_clearance_m", path)),
+        sampling_attempts=int(_required(sorting_raw, "sampling_attempts", path)),
+        staging=StagingConfig(
+            origin=_float_pair(_required(staging_raw, "origin_m", path), "staging.origin_m", path),
+            rows=int(_required(staging_raw, "rows", path)),
+            columns=int(_required(staging_raw, "columns", path)),
+            row_spacing=float(_required(staging_raw, "row_spacing_m", path)),
+            column_spacing=float(_required(staging_raw, "column_spacing_m", path)),
+        ),
+        final_row=FinalRowConfig(
+            center=_float_pair(
+                _required(final_row_raw, "center_m", path),
+                "final_row.center_m",
+                path,
+            ),
+            spacing=float(_required(final_row_raw, "spacing_m", path)),
+            maximum_gap=float(_required(final_row_raw, "maximum_gap_m", path)),
+            centerline_tolerance=float(_required(final_row_raw, "centerline_tolerance_m", path)),
+            angle_tolerance_degrees=float(
+                _required(final_row_raw, "angle_tolerance_degrees", path)
+            ),
+        ),
+        maximum_retries_per_tile=int(_required(sorting_raw, "maximum_retries_per_tile", path)),
+        maximum_total_retries=int(_required(sorting_raw, "maximum_total_retries", path)),
+        acceptance_trials=int(_required(sorting_acceptance_raw, "trials", path)),
+        acceptance_success_rate=float(_required(sorting_acceptance_raw, "success_rate", path)),
+    )
+    sorting.validate(tile)
+
     config = SimulationConfig(
         arm_model=str(_required(_required(robot, "arm", path), "model", path)),
         hand_model=str(_required(_required(robot, "hand", path), "model", path)),
@@ -274,6 +424,7 @@ def load_config(path: Path = CONFIG_PATH) -> SimulationConfig:
         perception=perception,
         randomization=randomization,
         acceptance=acceptance,
+        sorting=sorting,
     )
     if config.arm_model != "franka_research_3":
         raise ValueError(f"Initial scene supports franka_research_3, got {config.arm_model}")

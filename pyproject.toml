@@ -20,6 +20,16 @@ dev = [
   "pytest>=8.0,<9.0",
   "ruff>=0.12,<1.0",
 ]
+train = [
+  "safetensors>=0.5,<1.0",
+  "tensorboard>=2.19,<3.0",
+  "torch>=2.7,<3.0",
+  "zarr>=3.0,<4.0",
+]
+mjx = [
+  "jax[cuda12]>=0.6,<1.0",
+  "mujoco-mjx>=3.3,<4.0",
+]
 
 [project.scripts]
 mahjong-sim = "mahjong_sim.cli:main"

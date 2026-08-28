@@ -123,6 +123,22 @@ make autonomous-place SEED=20260828 TILE_CLASS=three_dots
 接触反馈生成动作，模拟器初始真值不传给策略。详细边界和指定位姿命令见
 `docs/autonomous_pick_place.md`。
 
+查看新一代无牌架理牌任务的 13 张背面朝上随机初始场景：
+
+```bash
+make sort-view SEED=20260828
+```
+
+生成同一随机种子的离屏快照，或压力测试任务重置器：
+
+```bash
+make sorting-snapshot SEED=20260828
+make sorting-reset-check TRIALS=10000 SEED=20260828
+```
+
+该场景独立于旧单牌 Demo：蓝色边界为随机摸牌区，黄色方格是无物理夹具的虚拟暂存位，
+红色细带是最终紧密牌列。当前实现状态和验收定义见 `docs/thirteen_tile_sorting.md`。
+
 运行可复现的随机化抓取或完整循环评估：
 
 ```bash

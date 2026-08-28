@@ -33,6 +33,8 @@ from mahjong_sim.perception import (
 )
 from mahjong_sim.place import PlaceResult, TileObservePlace
 from mahjong_sim.scene import Scene, build_scene
+from mahjong_sim.sorting_scene import build_sorting_scene
+from mahjong_sim.sorting_task import sample_sorting_episode
 from mahjong_sim.tile_faces import CIRCLE_TILE_CLASSES
 
 
@@ -85,6 +87,45 @@ def launch_viewer() -> int:
             remaining = scene.model.opt.timestep - (time.monotonic() - step_start)
             if remaining > 0:
                 time.sleep(remaining)
+    return 0
+
+
+def launch_sorting_viewer(seed: int) -> int:
+    """Inspect and simulate the rack-free thirteen-tile initial state."""
+
+    from mujoco import viewer
+
+    scene = build_sorting_scene(seed=seed)
+    print(f"sorting_seed: {seed}")
+    print(f"tile_count: {len(scene.tile_names)}")
+    print("initial_state: face_down_non_overlapping")
+    with viewer.launch_passive(scene.model, scene.data) as window:
+        camera_id = mujoco.mj_name2id(
+            scene.model,
+            mujoco.mjtObj.mjOBJ_CAMERA,
+            "sorting_overview_camera",
+        )
+        window.cam.type = mujoco.mjtCamera.mjCAMERA_FIXED
+        window.cam.fixedcamid = camera_id
+        while window.is_running():
+            step_start = time.monotonic()
+            mujoco.mj_step(scene.model, scene.data)
+            window.sync()
+            remaining = scene.model.opt.timestep - (time.monotonic() - step_start)
+            if remaining > 0:
+                time.sleep(remaining)
+    return 0
+
+
+def check_sorting_resets(trials: int, seed: int) -> int:
+    """Exercise the deterministic sampler without compiling thousands of scenes."""
+
+    started = time.monotonic()
+    for trial_index in range(trials):
+        sample_sorting_episode(seed + trial_index)
+    print(f"sorting_reset_trials: {trials}")
+    print("sorting_reset_failures: 0")
+    print(f"elapsed_seconds: {time.monotonic() - started:.3f}")
     return 0
 
 
@@ -650,6 +691,29 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--duration", type=float, default=1.0, help="simulation seconds")
     subparsers.add_parser("view", help="launch the interactive MuJoCo viewer")
 
+    sort_view = subparsers.add_parser(
+        "sort-view",
+        help="inspect the rack-free thirteen-tile sorting scene",
+    )
+    sort_view.add_argument("--seed", type=int, default=20260828)
+
+    sorting_snapshot = subparsers.add_parser(
+        "sorting-snapshot",
+        help="render a rack-free thirteen-tile initial-state snapshot",
+    )
+    sorting_snapshot.add_argument("--seed", type=int, default=20260828)
+    sorting_snapshot.add_argument("--output", type=Path, default=Path("outputs/sorting-scene.png"))
+    sorting_snapshot.add_argument("--camera", default="sorting_overview_camera")
+    sorting_snapshot.add_argument("--width", type=int, default=1280)
+    sorting_snapshot.add_argument("--height", type=int, default=720)
+
+    reset_check = subparsers.add_parser(
+        "sorting-reset-check",
+        help="validate many legal thirteen-tile resets without rendering",
+    )
+    reset_check.add_argument("--trials", type=int, default=10000)
+    reset_check.add_argument("--seed", type=int, default=20260828)
+
     render = subparsers.add_parser("render", help="save an offscreen scene snapshot")
     render.add_argument("--output", type=Path, default=Path("outputs/scene.png"))
     render.add_argument("--camera", default="overview_camera")
@@ -797,6 +861,23 @@ def main(argv: list[str] | None = None) -> int:
         return check_scene(args.duration)
     if args.command == "view":
         return launch_viewer()
+    if args.command == "sort-view":
+        return launch_sorting_viewer(args.seed)
+    if args.command == "sorting-snapshot":
+        if args.width <= 0 or args.height <= 0:
+            raise SystemExit("--width and --height must be positive")
+        save_snapshot(
+            build_sorting_scene(seed=args.seed),
+            args.output,
+            args.camera,
+            args.width,
+            args.height,
+        )
+        return 0
+    if args.command == "sorting-reset-check":
+        if args.trials <= 0:
+            raise SystemExit("--trials must be positive")
+        return check_sorting_resets(args.trials, args.seed)
     if args.command == "render":
         if args.width <= 0 or args.height <= 0:
             raise SystemExit("--width and --height must be positive")

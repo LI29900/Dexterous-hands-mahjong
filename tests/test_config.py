@@ -65,3 +65,20 @@ def test_randomization_and_acceptance_configuration() -> None:
     assert config.acceptance.single_tile_success_rate == pytest.approx(0.95)
     assert config.acceptance.full_cycle_trials == 100
     assert config.acceptance.full_cycle_success_rate == pytest.approx(0.90)
+
+
+def test_thirteen_tile_sorting_contract() -> None:
+    sorting = load_config().sorting
+
+    assert sorting.tile_count == 13
+    assert sorting.max_copies_per_class == 4
+    assert sorting.source_workspace.x == pytest.approx((0.50, 0.72))
+    assert sorting.source_workspace.y == pytest.approx((-0.34, 0.02))
+    assert sorting.minimum_tile_clearance == pytest.approx(0.008)
+    assert sorting.staging.capacity == 15
+    assert sorting.final_row.spacing == pytest.approx(0.0325)
+    assert sorting.final_row.maximum_gap == pytest.approx(0.003)
+    assert sorting.maximum_retries_per_tile == 2
+    assert sorting.maximum_total_retries == 5
+    assert sorting.acceptance_trials == 500
+    assert sorting.acceptance_success_rate == pytest.approx(0.90)
