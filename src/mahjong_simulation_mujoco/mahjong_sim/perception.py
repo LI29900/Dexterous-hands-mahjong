@@ -374,6 +374,39 @@ class RgbdTilePerception:
         )
         return frame.camera_position + camera_points @ frame.camera_rotation.T
 
+    def detect_upright_top_mask(self, frame: CameraFrame) -> np.ndarray:
+        """Extract a tile top from calibrated depth without simulator labels."""
+
+        y_positions, x_positions = np.indices(frame.depth.shape)
+        depth = frame.depth
+        focal_length = self.height / (2 * np.tan(np.deg2rad(frame.vertical_fov_degrees) / 2))
+        camera_points = np.stack(
+            (
+                (x_positions + 0.5 - self.width / 2) * depth / focal_length,
+                -(y_positions + 0.5 - self.height / 2) * depth / focal_length,
+                -depth,
+            ),
+            axis=-1,
+        )
+        world_points = frame.camera_position + camera_points @ frame.camera_rotation.T
+        expected_top_height = self.tile_length
+        candidate_mask = (
+            np.isfinite(depth)
+            & (depth > 0)
+            & (world_points[:, :, 0] >= 0.34)
+            & (world_points[:, :, 0] <= 0.72)
+            & (world_points[:, :, 1] >= -0.20)
+            & (world_points[:, :, 1] <= 0.20)
+            & (world_points[:, :, 2] >= expected_top_height - 0.006)
+            & (world_points[:, :, 2] <= expected_top_height + 0.006)
+        )
+        components = _connected_components(candidate_mask, minimum_area=100)
+        tile_mask = np.zeros(candidate_mask.shape, dtype=bool)
+        if components:
+            largest = max(components, key=len)
+            tile_mask[largest[:, 0], largest[:, 1]] = True
+        return tile_mask
+
     def analyze_frame(self, frame: CameraFrame) -> PerceptionCapture:
         """Detect and interpret one calibrated RGB-D frame."""
 
@@ -490,6 +523,98 @@ class RgbdTilePerception:
         confidence = 0.0
         if success:
             pixel_confidence = min(1.0, tile_pixels / 8_000)
+            geometry_confidence = max(0.0, 1 - geometry_rms / maximum_geometry_rms)
+            confidence = pixel_confidence * geometry_confidence
+        observation = InitialTileObservation(
+            success=success,
+            position=position,
+            rotation=rotation,
+            yaw_radians=yaw_radians,
+            geometry_rms=geometry_rms,
+            confidence=float(confidence),
+            tile_mask_pixels=tile_pixels,
+            tile_bbox_xyxy=bbox,
+        )
+        return InitialPerceptionCapture(
+            frame=frame,
+            tile_mask=tile_mask,
+            observation=observation,
+        )
+
+    def analyze_upright_top_frame(self, frame: CameraFrame) -> InitialPerceptionCapture:
+        """Localize an upright tile from its rectangular top surface."""
+
+        if frame.rgb.shape != (self.height, self.width, 3):
+            raise ValueError(
+                f"RGB frame shape must be {(self.height, self.width, 3)}, got {frame.rgb.shape}"
+            )
+        if frame.depth.shape != (self.height, self.width):
+            raise ValueError(
+                f"Depth frame shape must be {(self.height, self.width)}, got {frame.depth.shape}"
+            )
+        tile_mask = self.detect_upright_top_mask(frame)
+        y_positions, x_positions = np.nonzero(tile_mask)
+        tile_pixels = int(tile_mask.sum())
+        bbox = None
+        if tile_pixels:
+            bbox = (
+                int(x_positions.min()),
+                int(y_positions.min()),
+                int(x_positions.max()),
+                int(y_positions.max()),
+            )
+
+        position: np.ndarray | None = None
+        rotation: np.ndarray | None = None
+        yaw_radians: float | None = None
+        geometry_rms = float("inf")
+        if tile_pixels >= 100:
+            top_points = self._unproject_tile(frame, tile_mask)
+            rectangle = fit_minimum_area_rectangle(top_points[:, :2])
+            top_height = float(np.median(top_points[:, 2]))
+            position = np.array(
+                [
+                    rectangle.center[0],
+                    rectangle.center[1],
+                    top_height - self.tile_length / 2,
+                ]
+            )
+            width_axis_xy = rectangle.long_axis.copy()
+            face_axis_xy = np.array([width_axis_xy[1], -width_axis_xy[0]])
+            if face_axis_xy[0] < 0:
+                face_axis_xy = -face_axis_xy
+                width_axis_xy = -width_axis_xy
+            rotation = np.array(
+                [
+                    [face_axis_xy[0], width_axis_xy[0], 0.0],
+                    [face_axis_xy[1], width_axis_xy[1], 0.0],
+                    [0.0, 0.0, 1.0],
+                ]
+            )
+            yaw_radians = float(np.arctan2(face_axis_xy[1], face_axis_xy[0]))
+            plane_residual = top_points[:, 2] - top_height
+            geometry_rms = float(
+                np.sqrt(
+                    np.mean(
+                        [
+                            (rectangle.length - self.tile_width) ** 2,
+                            (rectangle.width - self.tile_height) ** 2,
+                            float(np.mean(plane_residual**2)),
+                        ]
+                    )
+                )
+            )
+
+        maximum_geometry_rms = 0.002
+        success = bool(
+            position is not None
+            and rotation is not None
+            and yaw_radians is not None
+            and geometry_rms <= maximum_geometry_rms
+        )
+        confidence = 0.0
+        if success:
+            pixel_confidence = min(1.0, tile_pixels / 1_500)
             geometry_confidence = max(0.0, 1 - geometry_rms / maximum_geometry_rms)
             confidence = pixel_confidence * geometry_confidence
         observation = InitialTileObservation(
@@ -697,6 +822,72 @@ class VirtualInitialTilePerception(RgbdTilePerception):
         """Capture and localize the upright draw tile before approach."""
 
         return self.analyze_initial_frame(self.capture_frame())
+
+
+class VirtualOverheadTilePerception(VirtualInitialTilePerception):
+    """Fixed overhead RGB-D source for arbitrary upright-tile yaw."""
+
+    def __init__(
+        self,
+        scene: Scene,
+        *,
+        width: int = 960,
+        height: int = 720,
+    ) -> None:
+        super().__init__(
+            scene,
+            camera_name="overhead_camera",
+            width=width,
+            height=height,
+        )
+
+    def observe(self) -> InitialPerceptionCapture:
+        return self.analyze_upright_top_frame(self.capture_frame())
+
+
+class VirtualWorkspaceTilePerception:
+    """Select the strongest upright-tile observation from fixed workspace cameras."""
+
+    DEFAULT_CAMERA_NAMES = ("workspace_x_camera", "workspace_y_camera")
+
+    def __init__(
+        self,
+        scene: Scene,
+        *,
+        camera_names: tuple[str, ...] = DEFAULT_CAMERA_NAMES,
+        width: int = 960,
+        height: int = 720,
+    ) -> None:
+        if not camera_names:
+            raise ValueError("camera_names cannot be empty")
+        side_pipelines = tuple(
+            VirtualInitialTilePerception(
+                scene,
+                camera_name=camera_name,
+                width=width,
+                height=height,
+            )
+            for camera_name in camera_names
+        )
+        self.pipelines = (VirtualOverheadTilePerception(scene, width=width, height=height),) + (
+            side_pipelines
+        )
+        self.last_candidates: tuple[InitialPerceptionCapture, ...] = ()
+
+    @staticmethod
+    def _quality(capture: InitialPerceptionCapture) -> tuple[float, float, int]:
+        observation = capture.observation
+        return (
+            float(observation.success),
+            observation.confidence,
+            observation.tile_mask_pixels,
+        )
+
+    def observe(self) -> InitialPerceptionCapture:
+        """Capture every fixed view and return the best image-derived pose."""
+
+        self.last_candidates = tuple(pipeline.observe() for pipeline in self.pipelines)
+        return max(self.last_candidates, key=self._quality)
 
 
 def _project_world_point(frame: CameraFrame, point: np.ndarray) -> tuple[float, float]:

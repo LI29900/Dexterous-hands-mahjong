@@ -113,6 +113,16 @@ make cycle-view
 make cycle-view TILE_CLASS=nine_dots
 ```
 
+运行工作区自主摸牌与入架（起始位置和偏航由 seed 随机生成）：
+
+```bash
+make autonomous-place SEED=20260828 TILE_CLASS=three_dots
+```
+
+该模式在 160 mm × 240 mm 安全工作区内通过多视角 RGB-D 选择、在线 IK 和双指
+接触反馈生成动作，模拟器初始真值不传给策略。详细边界和指定位姿命令见
+`docs/autonomous_pick_place.md`。
+
 运行可复现的随机化抓取或完整循环评估：
 
 ```bash

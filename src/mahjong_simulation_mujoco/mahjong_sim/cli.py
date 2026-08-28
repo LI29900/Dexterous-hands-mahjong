@@ -10,6 +10,13 @@ import mujoco
 import numpy as np
 from PIL import Image
 
+from mahjong_sim.autonomy import (
+    AutonomousTilePolicy,
+    AutonomyError,
+    WorkspacePose,
+    sample_workspace_pose,
+    set_workspace_tile_pose,
+)
 from mahjong_sim.cycle import CycleResult, FullTileCycle
 from mahjong_sim.evaluation import BenchmarkTask, TrialResult, run_benchmark
 from mahjong_sim.grasp import SingleTileGrasp
@@ -501,6 +508,59 @@ def run_cycle_demo(
     return 0 if result.success else 1
 
 
+def run_autonomous_place_demo(
+    *,
+    seed: int,
+    tile_x: float | None,
+    tile_y: float | None,
+    tile_yaw_degrees: float | None,
+    tile_class: str | None,
+    output: Path | None,
+    perception_output: Path,
+    camera: str,
+    width: int,
+    height: int,
+) -> int:
+    """Find a tile over the broad workspace and autonomously place it in the rack."""
+
+    sampled = sample_workspace_pose(seed)
+    pose = WorkspacePose(
+        x=sampled.x if tile_x is None else tile_x,
+        y=sampled.y if tile_y is None else tile_y,
+        yaw_degrees=sampled.yaw_degrees if tile_yaw_degrees is None else tile_yaw_degrees,
+    )
+    pose.validate()
+    scene = build_scene(tile_class=tile_class)
+    set_workspace_tile_pose(scene, pose)
+    try:
+        result = AutonomousTilePolicy(scene).run()
+    except AutonomyError as error:
+        print(f"autonomy_error: {error}")
+        return 1
+
+    observation = result.workspace_capture.observation
+    save_initial_debug_overlay(result.workspace_capture, perception_output)
+    print(f"trial_seed: {seed}")
+    print(f"simulated_tile_pose: x={pose.x:.5f} y={pose.y:.5f} yaw_deg={pose.yaw_degrees:.2f}")
+    print(f"selected_camera: {result.workspace_capture.frame.camera_name}")
+    if observation.position is not None and observation.yaw_radians is not None:
+        print(
+            "perceived_tile_pose: "
+            f"x={observation.position[0]:.5f} y={observation.position[1]:.5f} "
+            f"yaw_deg={np.rad2deg(observation.yaw_radians):.2f}"
+        )
+    print(f"grasp_candidates: {result.grasp_candidate_count}")
+    print(f"selected_grasp_yaw_deg: {np.rad2deg(result.selected_grasp_yaw_radians):.2f}")
+    print(f"grasp_success: {result.place.grasp.success}")
+    print(f"rack_place_success: {result.place.success}")
+    print(f"planning_pose_source: {result.place.planning_pose_source}")
+    print(f"rack_xy_error_m: {result.place.rack_xy_error:.6f}")
+    print(f"workspace_perception_overlay: {perception_output.resolve()}")
+    if output is not None:
+        save_snapshot(scene, output, camera, width, height)
+    return 0 if result.success else 1
+
+
 def launch_cycle_viewer(tile_class: str | None = None) -> int:
     """Play the complete draw-to-rack-to-discard cycle in real time."""
 
@@ -684,6 +744,33 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="circle-suit face to run; defaults to config/mvp.yaml",
     )
+    autonomous_place = subparsers.add_parser(
+        "autonomous-place",
+        help="find an upright tile over the workspace and place it in the rack",
+    )
+    autonomous_place.add_argument("--seed", type=int, default=20260828)
+    autonomous_place.add_argument("--tile-x", type=float, default=None)
+    autonomous_place.add_argument("--tile-y", type=float, default=None)
+    autonomous_place.add_argument("--tile-yaw-degrees", type=float, default=None)
+    autonomous_place.add_argument(
+        "--tile-class",
+        choices=CIRCLE_TILE_CLASSES,
+        default=None,
+    )
+    autonomous_place.add_argument(
+        "--output",
+        type=Path,
+        default=Path("outputs/autonomous-place.png"),
+    )
+    autonomous_place.add_argument(
+        "--perception-output",
+        type=Path,
+        default=Path("outputs/autonomous-workspace-perception.png"),
+    )
+    autonomous_place.add_argument("--no-render", action="store_true")
+    autonomous_place.add_argument("--camera", default="rack_camera")
+    autonomous_place.add_argument("--width", type=int, default=1280)
+    autonomous_place.add_argument("--height", type=int, default=720)
     benchmark = subparsers.add_parser(
         "benchmark",
         help="run reproducible randomized grasp or full-cycle trials",
@@ -756,6 +843,21 @@ def main(argv: list[str] | None = None) -> int:
         )
     if args.command == "cycle-view":
         return launch_cycle_viewer(args.tile_class)
+    if args.command == "autonomous-place":
+        if args.width <= 0 or args.height <= 0:
+            raise SystemExit("--width and --height must be positive")
+        return run_autonomous_place_demo(
+            seed=args.seed,
+            tile_x=args.tile_x,
+            tile_y=args.tile_y,
+            tile_yaw_degrees=args.tile_yaw_degrees,
+            tile_class=args.tile_class,
+            output=None if args.no_render else args.output,
+            perception_output=args.perception_output,
+            camera=args.camera,
+            width=args.width,
+            height=args.height,
+        )
     if args.command == "benchmark":
         if args.trials <= 0:
             raise SystemExit("--trials must be positive")

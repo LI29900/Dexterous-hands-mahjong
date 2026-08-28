@@ -6,6 +6,7 @@ from mahjong_sim.perception import (
     RgbdTilePerception,
     VirtualInitialTilePerception,
     VirtualTilePerception,
+    VirtualWorkspaceTilePerception,
     fit_minimum_area_rectangle,
     render_debug_overlay,
     render_initial_debug_overlay,
@@ -107,6 +108,51 @@ def test_fixed_rgbd_camera_localizes_initial_tile(
     assert observation.tile_mask_pixels > 8_000
     assert not hasattr(capture.frame, "segmentation")
     assert render_initial_debug_overlay(capture).shape == (480, 640, 3)
+
+
+@pytest.mark.parametrize(
+    ("x_position", "y_position", "yaw_degrees"),
+    [
+        (0.44, -0.12, -80.0),
+        (0.44, 0.12, -45.0),
+        (0.52, 0.00, 0.0),
+        (0.60, -0.12, 45.0),
+        (0.60, 0.12, 80.0),
+    ],
+)
+def test_workspace_rgbd_selects_a_view_for_broad_tile_poses(
+    x_position: float,
+    y_position: float,
+    yaw_degrees: float,
+) -> None:
+    scene = build_scene()
+    tile_joint_id = mujoco.mj_name2id(
+        scene.model,
+        mujoco.mjtObj.mjOBJ_JOINT,
+        "draw_tile_freejoint",
+    )
+    qpos_address = scene.model.jnt_qposadr[tile_joint_id]
+    scene.data.qpos[qpos_address] = x_position
+    scene.data.qpos[qpos_address + 1] = y_position
+    half_yaw = np.deg2rad(yaw_degrees) / 2
+    scene.data.qpos[qpos_address + 3 : qpos_address + 7] = [
+        np.cos(half_yaw),
+        0.0,
+        0.0,
+        np.sin(half_yaw),
+    ]
+    mujoco.mj_forward(scene.model, scene.data)
+
+    pipeline = VirtualWorkspaceTilePerception(scene)
+    capture = pipeline.observe()
+    observation = capture.observation
+    body_id = mujoco.mj_name2id(scene.model, mujoco.mjtObj.mjOBJ_BODY, "draw_tile")
+
+    assert len(pipeline.last_candidates) == 3
+    assert observation.success
+    assert observation.position == pytest.approx(scene.data.xpos[body_id], abs=0.002)
+    assert observation.yaw_radians is not None
+    assert observation.confidence > 0.04
 
 
 def test_randomized_sensor_noise_and_calibration_are_reproducible() -> None:

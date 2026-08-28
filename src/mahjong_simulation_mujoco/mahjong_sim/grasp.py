@@ -6,10 +6,10 @@ from dataclasses import dataclass
 import mujoco
 import numpy as np
 
-from mahjong_sim.kinematics import IKResult, solve_site_pose
+from mahjong_sim.kinematics import IKResult, solve_site_pose_with_retries
 from mahjong_sim.motion import PositionController, quintic_smoothstep
 from mahjong_sim.perception import InitialTileObservation
-from mahjong_sim.scene import Scene
+from mahjong_sim.scene import FR3_HOME_QPOS, Scene
 
 FR3_JOINT_NAMES = tuple(f"fr3_joint{index}" for index in range(1, 8))
 HAND_ACTUATOR_NAMES = (
@@ -199,24 +199,28 @@ class SingleTileGrasp:
 
         wrist_grasp = grasp_point - wrist_rotation @ PINCH_MIDPOINT_HAND
         wrist_pregrasp = wrist_grasp + np.array([0.0, 0.0, 0.08])
-        pregrasp = solve_site_pose(
+        fallback_qpos = data.qpos.copy()
+        fallback_qpos[: len(FR3_JOINT_NAMES)] = FR3_HOME_QPOS
+        pregrasp = solve_site_pose_with_retries(
             model,
             data.qpos,
             site_name="sharpa/wrist_site",
             joint_names=FR3_JOINT_NAMES,
             target_position=wrist_pregrasp,
             target_rotation=wrist_rotation,
+            fallback_qpos=fallback_qpos,
         )
 
         grasp_initial = data.qpos.copy()
         grasp_initial[:7] = pregrasp.joint_positions
-        grasp = solve_site_pose(
+        grasp = solve_site_pose_with_retries(
             model,
             grasp_initial,
             site_name="sharpa/wrist_site",
             joint_names=FR3_JOINT_NAMES,
             target_position=wrist_grasp,
             target_rotation=wrist_rotation,
+            fallback_qpos=fallback_qpos,
         )
         return GraspPlan(pregrasp=pregrasp, grasp=grasp, grasp_point=grasp_point)
 

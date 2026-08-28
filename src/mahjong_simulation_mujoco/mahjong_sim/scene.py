@@ -149,6 +149,35 @@ def _add_environment(spec: mujoco.MjSpec, config: SimulationConfig, tile_class: 
         ],
         fovy=20.0,
     )
+    # Two fixed, wide workspace cameras provide complementary views for
+    # autonomous initial localization.  Their extrinsics never follow the tile;
+    # the policy must select the view that actually observes its broad face.
+    world.add_camera(
+        name="workspace_x_camera",
+        pos=[0.95, 0.0, 0.13],
+        xyaxes=[
+            0.0,
+            1.0,
+            0.0,
+            -0.24359690,
+            0.0,
+            0.96987656,
+        ],
+        fovy=48.0,
+    )
+    world.add_camera(
+        name="workspace_y_camera",
+        pos=[0.52, 0.70, 0.13],
+        xyaxes=[
+            -1.0,
+            0.0,
+            0.0,
+            0.0,
+            -0.1550,
+            0.9879,
+        ],
+        fovy=48.0,
+    )
     world.add_camera(
         name="overview_camera",
         pos=[1.15, -1.0, 0.9],
